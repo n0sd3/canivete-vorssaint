@@ -108,6 +108,7 @@ struct MetricsTests {
             ("screenshots", {
                 ScreenshotClipboardTests.run(suite)
                 ScreenshotAutoCopyTests.run(suite)
+                ScreenshotAutoBackdropTests.run(suite)
                 ScreenshotCanvasSupportTests.run(suite)
                 ScreenshotImageLayerTests.run(suite)
                 ScreenshotImageImportTests.run(suite)

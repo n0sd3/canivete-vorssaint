@@ -505,7 +505,8 @@ final class ScreenshotService: ObservableObject {
                     self.editFromPreview(capture, latestCapture: latestCapture)
                     return [.edit]
                 case .pin:
-                    ScreenshotPinController.shared.pin(image: capture.image, scale: capture.scale)
+                    let shown = ScreenshotAutoBackdrop.decorated(capture.image, scale: capture.scale)
+                    ScreenshotPinController.shared.pin(image: shown.image, scale: shown.scale)
                     return [.pin]
                 case .copy:
                     return self.copyDirect(capture, savedFile: saved?.url) ? [.copy] : []
@@ -986,8 +987,8 @@ final class ScreenshotService: ObservableObject {
     }
 
     /// Direct outputs go through the same pipeline as the editor so the 1x
-    /// downscale preference applies everywhere; no backdrop, no rounding and
-    /// no watermark, a direct capture is the raw pixels.
+    /// downscale preference applies everywhere. No watermark; the saved
+    /// backdrop only when the person asked for it on capture.
     private func flatten(_ capture: ScreenshotSelectionController.Capture)
         -> ScreenshotRenderer.Export? {
         Self.flatten(
@@ -997,7 +998,8 @@ final class ScreenshotService: ObservableObject {
 
     static func flatten(_ capture: ScreenshotSelectionController.Capture,
                         downscaleTo1x: Bool) -> ScreenshotRenderer.Export? {
-        ScreenshotRenderer.renderExport(
+        let backdrop = ScreenshotAutoBackdrop.current()
+        return ScreenshotRenderer.renderExport(
             baseImage: capture.image,
             annotations: [],
             blurSources: .none,
@@ -1005,8 +1007,8 @@ final class ScreenshotService: ObservableObject {
             annotationShadowsEnabled: false,
             watermark: ScreenshotSupport.WatermarkStyle(),
             watermarkImage: nil,
-            style: ScreenshotSupport.BackdropStyle(kind: .none, cornerRadius: 0),
-            fill: .none,
+            style: backdrop.style,
+            fill: backdrop.fill,
             downscaleTo1x: downscaleTo1x)
     }
 

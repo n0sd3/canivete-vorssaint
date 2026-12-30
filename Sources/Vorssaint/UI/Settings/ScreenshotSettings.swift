@@ -200,6 +200,7 @@ struct ScreenshotCaptureSettings: View {
                 Text(strings.copyImageOnlyCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                ScreenshotAutoBackdropToggle()
                 Toggle(strings.addToShelfToggle, isOn: addToShelfBinding)
                     .disabled(!shelfIsOn)
                 Text(strings.addToShelfCaption)
