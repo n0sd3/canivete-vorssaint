@@ -31,6 +31,7 @@ struct GeneralSettings: View {
                 if AppFeature.keepAwake.isAvailable {
                     shortcutCard
                 }
+                DictationSettingsCard()
                 feedbackCard
             }
             .frame(maxWidth: 760)

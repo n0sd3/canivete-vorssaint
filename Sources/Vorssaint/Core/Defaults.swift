@@ -780,6 +780,18 @@ enum DefaultsKey {
     static let screenshotBackdropStyle = "screenshotBackdropStyle"
     static let screenshotBackdropPresets = "screenshotBackdropPresets"
     static let screenshotBackdropOnCapture = "screenshotBackdropOnCapture"
+    static let dictationEnabled = "dictationEnabled"
+    static let dictationShortcut = "dictationShortcut"
+    static let dictationLocale = "dictationLocale"
+    static let dictationMicrophone = "dictationMicrophone"
+    static let dictationWords = "dictationWords"
+    static let dictationRemoveFillers = "dictationRemoveFillers"
+    static let dictationPolish = "dictationPolish"
+    static let dictationTrailingSpace = "dictationTrailingSpace"
+    static let dictationSubmit = "dictationSubmit"
+    static let dictationSounds = "dictationSounds"
+    static let dictationMute = "dictationMute"
+    static let dictationHistory = "dictationHistory"
     static let screenshotWatermarkStyle = "screenshotWatermarkStyle"
     static let screenshotWatermarkPresets = "screenshotWatermarkPresets"
     static let screenshotOpenEditorDirectly = "screenshotOpenEditorDirectly"
@@ -2055,6 +2067,18 @@ enum Defaults {
         DefaultsKey.screenshotBackdropStyle: "",
         DefaultsKey.screenshotBackdropPresets: "[]",
         DefaultsKey.screenshotBackdropOnCapture: false,
+        DefaultsKey.dictationEnabled: false,
+        DefaultsKey.dictationShortcut: "",
+        DefaultsKey.dictationLocale: "pt_BR",
+        DefaultsKey.dictationMicrophone: "",
+        DefaultsKey.dictationWords: "",
+        DefaultsKey.dictationRemoveFillers: true,
+        DefaultsKey.dictationPolish: false,
+        DefaultsKey.dictationTrailingSpace: true,
+        DefaultsKey.dictationSubmit: false,
+        DefaultsKey.dictationSounds: true,
+        DefaultsKey.dictationMute: false,
+        DefaultsKey.dictationHistory: true,
         DefaultsKey.screenshotWatermarkStyle: "",
         DefaultsKey.screenshotWatermarkPresets: "[]",
         DefaultsKey.screenshotOpenEditorDirectly: false,

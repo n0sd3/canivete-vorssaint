@@ -41,5 +41,7 @@ enum ShortcutCapture {
         isCapturing = false
         AppSwitcher.shared.setCapturingShortcut(false)
         FeatureRuntime.shared.sync(GlobalShortcutRole.featuresToSilenceWhileRecording)
+        // Fork: lets the dictation hotkey register again.
+        NotificationCenter.default.post(name: Notification.Name("VorssaintShortcutCaptureEnded"), object: nil)
     }
 }

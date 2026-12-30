@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import AppKit
+import AVFoundation
+import Speech
+import SwiftUI
+
+struct DictationSettingsCard: View {
+    var body: some View {
+        if #available(macOS 26.0, *) { DictationSettingsContent() }
+    }
+}
+
+@available(macOS 26.0, *)
+private struct DictationSettingsContent: View {
+    @ObservedObject private var service = DictationService.shared
+    @AppStorage(DefaultsKey.dictationEnabled) private var enabled = false
+    @AppStorage(DefaultsKey.dictationShortcut) private var shortcut = ""
+    @AppStorage(DefaultsKey.dictationLocale) private var locale = "pt_BR"
+    @AppStorage(DefaultsKey.dictationMicrophone) private var microphone = ""
+    @AppStorage(DefaultsKey.dictationWords) private var words = ""
+    @AppStorage(DefaultsKey.dictationRemoveFillers) private var removeFillers = true
+    @AppStorage(DefaultsKey.dictationPolish) private var polish = false
+    @AppStorage(DefaultsKey.dictationTrailingSpace) private var trailingSpace = true
+    @AppStorage(DefaultsKey.dictationSubmit) private var submit = false
+    @AppStorage(DefaultsKey.dictationSounds) private var sounds = true
+    @AppStorage(DefaultsKey.dictationMute) private var mute = false
+    @AppStorage(DefaultsKey.dictationHistory) private var keepsHistory = true
+    @State private var locales: [String] = []
+    @State private var installed = true
+    @State private var download: Progress?
+    @State private var downloadError = false
+    @State private var history: [String] = []
+
+    var body: some View {
+        SettingsCard {
+            Text(ForkText.pick("Ditado", "Dictation")).font(.headline)
+            Toggle(ForkText.pick("Ditar em qualquer app", "Dictate into any app"), isOn: $enabled)
+                .onChange(of: enabled) { _, _ in service.sync() }
+            Text(ForkText.pick("Segure o atalho e fale, ou toque uma vez para começar e outra para terminar. A voz é transcrita no próprio Mac.",
+                               "Hold the shortcut and speak, or tap once to start and again to finish. Speech is transcribed on this Mac."))
+                .font(.caption).foregroundStyle(.secondary)
+            if enabled { options }
+        }
+        .task {
+            locales = await SpeechTranscriber.supportedLocales.map(\.identifier).sorted()
+            history = DictationHistory.all()
+        }
+        .task(id: locale) { installed = await DictationTranscription.isInstalled(Locale(identifier: locale)) }
+    }
+
+    @ViewBuilder private var options: some View {
+        HStack {
+            Text(ForkText.pick("Atalho", "Shortcut"))
+            Spacer()
+            ShortcutRecorderButton(
+                shortcut: GlobalShortcut(storageValue: shortcut) ?? DictationService.defaultShortcut,
+                isEnabled: true, waitingTitle: ForkText.pick("Pressione…", "Press…"),
+                invalidAction: {}, captureAction: { shortcut = $0.storageValue; service.sync() })
+                .frame(width: 140)
+        }
+        if service.shortcutRefused {
+            Text(ForkText.pick("Esse atalho já está em uso.", "That shortcut is taken."))
+                .font(.caption).foregroundStyle(.orange)
+        }
+        Picker(ForkText.pick("Idioma", "Language"), selection: $locale) {
+            ForEach(locales.isEmpty ? [locale] : locales, id: \.self) {
+                Text(Locale.current.localizedString(forIdentifier: $0) ?? $0).tag($0)
+            }
+        }
+        if !installed {
+            HStack {
+                if let download {
+                    ProgressView(download)
+                } else {
+                    Button(ForkText.pick("Baixar modelo do idioma", "Download language model")) { fetchModel() }
+                }
+            }
+            if downloadError {
+                Text(ForkText.pick("O download falhou.", "The download failed.")).font(.caption).foregroundStyle(.red)
+            }
+        }
+        Picker(ForkText.pick("Microfone", "Microphone"), selection: $microphone) {
+            Text(ForkText.pick("Padrão do sistema", "System default")).tag("")
+            ForEach(AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio,
+                                                     position: .unspecified).devices, id: \.uniqueID) {
+                Text($0.localizedName).tag($0.uniqueID)
+            }
+        }
+        Toggle(ForkText.pick("Remover hesitações (hum, hã)", "Remove filler sounds"), isOn: $removeFillers)
+        Toggle(ForkText.pick("Revisar pontuação com Apple Intelligence", "Fix punctuation with Apple Intelligence"), isOn: $polish)
+        Toggle(ForkText.pick("Espaço depois do texto", "Add a trailing space"), isOn: $trailingSpace)
+        Toggle(ForkText.pick("Pressionar Return depois de colar", "Press Return after pasting"), isOn: $submit)
+        Toggle(ForkText.pick("Sons de início e fim", "Start and stop sounds"), isOn: $sounds)
+        Toggle(ForkText.pick("Silenciar o Mac enquanto grava", "Mute the Mac while recording"), isOn: $mute)
+        Text(ForkText.pick("Palavras personalizadas, uma por linha: ouvido=escrito",
+                           "Custom words, one per line: heard=written"))
+        TextEditor(text: $words).font(.body.monospaced()).frame(height: 70)
+        Toggle(ForkText.pick("Guardar histórico", "Keep history"), isOn: $keepsHistory)
+        DisclosureGroup(ForkText.pick("Últimos ditados", "Recent dictations")) {
+            ForEach(Array(history.prefix(10).enumerated()), id: \.offset) { _, entry in
+                HStack {
+                    Text(entry).lineLimit(2).textSelection(.enabled)
+                    Spacer()
+                    Button(ForkText.pick("Copiar", "Copy")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry, forType: .string)
+                    }
+                }
+            }
+            Button(ForkText.pick("Apagar histórico", "Clear history")) { DictationHistory.clear(); history = [] }
+        }
+        .onAppear { history = DictationHistory.all() }
+    }
+
+    private func fetchModel() {
+        downloadError = false
+        download = Progress(totalUnitCount: 1)
+        let wanted = locale
+        Task {
+            do {
+                try await DictationTranscription.installModel(for: Locale(identifier: wanted)) { progress in
+                    Task { @MainActor in download = progress }
+                }
+            } catch { downloadError = true }
+            download = nil
+            installed = await DictationTranscription.isInstalled(Locale(identifier: locale))
+        }
+    }
+}

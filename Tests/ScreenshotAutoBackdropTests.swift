@@ -7,7 +7,7 @@ import Foundation
 /// Fork addition: the backdrop applied to direct captures.
 enum ScreenshotAutoBackdropTests {
     static func run(_ suite: TestSuite) {
-        let name = "Vorssaint.Tests.AutoBackdrop"
+        let name = "com.vorssaint.tests.autoBackdrop"
         guard let defaults = UserDefaults(suiteName: name),
               let context = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import AVFoundation
+import Speech
+
+/// Fork addition: one utterance through Apple's on-device SpeechAnalyzer.
+@available(macOS 26.0, *)
+final class DictationTranscription: @unchecked Sendable {
+    enum Failure: Error { case unsupportedLocale, noAudioFormat }
+
+    private let analyzer: SpeechAnalyzer
+    private let format: AVAudioFormat
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private let results: Task<String, Error>
+    /// Only ever touched by the thread delivering audio.
+    private var converter: AVAudioConverter?
+
+    static func transcriber(for locale: Locale) async throws -> SpeechTranscriber {
+        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        else { throw Failure.unsupportedLocale }
+        return SpeechTranscriber(locale: supported, transcriptionOptions: [],
+                                 reportingOptions: [.volatileResults], attributeOptions: [])
+    }
+
+    /// Fetches the system's model for this language when it is not here yet.
+    static func installModel(for locale: Locale,
+                             progress: @escaping @Sendable (Progress) -> Void) async throws {
+        let module = try await transcriber(for: locale)
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+            progress(request.progress)
+            try await request.downloadAndInstall()
+        }
+    }
+
+    static func isInstalled(_ locale: Locale) async -> Bool {
+        let wanted = locale.identifier(.bcp47)
+        return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
+    }
+
+    init(locale: Locale, words: [String],
+         onText: @escaping @Sendable (String) -> Void) async throws {
+        let transcriber = try await Self.transcriber(for: locale)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        else { throw Failure.noAudioFormat }
+        self.format = format
+        analyzer = SpeechAnalyzer(modules: [transcriber])
+        if !words.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = words
+            try await analyzer.setContext(context)
+        }
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        input = continuation
+        results = Task {
+            // A final result replaces the volatile guesses for its stretch of
+            // audio, so only finals are kept.
+            var settled = ""
+            for try await result in transcriber.results {
+                let piece = String(result.text.characters)
+                if result.isFinal {
+                    settled += piece
+                    onText(settled)
+                } else {
+                    onText(settled + piece)
+                }
+            }
+            return settled
+        }
+        try await analyzer.start(inputSequence: stream)
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        if buffer.format == format {
+            // The tap reuses its buffer, so the analyzer needs its own copy.
+            if let copy = buffer.copy() as? AVAudioPCMBuffer { input.yield(AnalyzerInput(buffer: copy)) }
+            return
+        }
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: format)
+            converter?.primeMethod = .none
+        }
+        let capacity = AVAudioFrameCount(
+            (Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate).rounded(.up)) + 16
+        guard let converter,
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+        var supplied = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            status.pointee = supplied ? .noDataNow : .haveData
+            defer { supplied = true }
+            return supplied ? nil : buffer
+        }
+        if error == nil, output.frameLength > 0 { input.yield(AnalyzerInput(buffer: output)) }
+    }
+
+    func finish() async throws -> String {
+        input.finish()
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        return try await results.value
+    }
+
+    func cancel() async {
+        input.finish()
+        results.cancel()
+        await analyzer.cancelAndFinishNow()
+    }
+}
