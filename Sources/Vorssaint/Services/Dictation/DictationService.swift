@@ -397,7 +397,7 @@ private struct DictationOverlay: View {
 enum DictationHistory {
     private static var url: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.vorssaint.utils", isDirectory: true)
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.n0sd3.canivete", isDirectory: true)
             .appendingPathComponent("DictationHistory.json")
     }
 

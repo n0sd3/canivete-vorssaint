@@ -4,8 +4,8 @@
 import AppKit
 
 // Fork: `canivetectl` only talks to the running app.
-if let flag = CommandLine.arguments.firstIndex(of: "--ctl") {
-    CommandLineTool.runAndExit(Array(CommandLine.arguments.dropFirst(flag + 1)))
+if CommandLine.arguments.dropFirst().first == "--ctl" {
+    CommandLineTool.runAndExit(Array(CommandLine.arguments.dropFirst(2)))
 }
 
 // Select backup mode before cleanup and diagnostic arguments can act. Invalid

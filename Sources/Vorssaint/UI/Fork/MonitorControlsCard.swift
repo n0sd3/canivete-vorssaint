@@ -77,6 +77,7 @@ struct MonitorControlsCard: View {
                 Button(ForkText.pick("Apagar", "Delete")) {
                     presets.removeAll { $0.id == preset.id }
                     MonitorPreset.store(presets)
+                    ForkMonitor.shared.sync()
                 }
             }
         }

@@ -14,7 +14,7 @@ enum CommandLineTool {
         do {
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             try "#!/bin/sh\nexec \(quoted) --ctl \"$@\"\n".write(toFile: link, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: link)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: link)
             return true
         } catch {
             return false

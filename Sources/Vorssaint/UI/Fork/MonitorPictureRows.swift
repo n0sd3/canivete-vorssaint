@@ -28,12 +28,17 @@ struct MonitorPictureRows: View {
                         guard format.id != formats.current else { return }
                         // Nothing to go back to means nothing to risk.
                         let before = formats.all.first { $0.id == formats.current }
+                        let remembered = MonitorMemory.colorFormat(for: id)
                         confirm({
                             guard before != nil, MonitorControl.setColorFormat(format) else { return false }
                             MonitorMemory.remember(colorFormat: format.title, for: id)
                             return true
                         },
-                                { if let before { MonitorControl.restoreColorFormat(before, for: id) } })
+                                {
+                                    // First, or the next wake would bring it back.
+                                    MonitorMemory.remember(colorFormat: remembered, for: id)
+                                    if let before { MonitorControl.restoreColorFormat(before, for: id) }
+                                })
                     }
                 }
             }

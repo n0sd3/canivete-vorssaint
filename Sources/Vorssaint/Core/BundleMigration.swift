@@ -31,13 +31,14 @@ enum BundleMigration {
     static func run() -> Bool {
         #if CANIVETE
         return false  // The fork never touches an installed upstream app.
-        #endif
+        #else
         let bundleURL = Bundle.main.bundleURL
         if bundleURL.lastPathComponent == oldName {
             return renameSelfAndRelaunch(from: bundleURL)
         }
         retireStrayOldBundle(running: bundleURL)
         return false
+        #endif
     }
 
     /// Renames our own bundle to the new name from a detached helper, then quits.

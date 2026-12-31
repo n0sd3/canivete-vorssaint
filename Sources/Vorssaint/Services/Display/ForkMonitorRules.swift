@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import CoreGraphics
+import Foundation
 
 /// Fork: the decisions behind the monitor extras, kept free of the system.
 enum ForkMonitorRules {
@@ -35,5 +36,89 @@ enum ForkMonitorRules {
         [width * 2, height * 2].flatMap { value in
             (0..<4).map { UInt8((value >> (24 - 8 * $0)) & 0xFF) }
         }
+    }
+
+    /// Which of `wanted` can go off together and still leave a real screen
+    /// lit. A virtual one shows nobody a picture, so it never counts.
+    static func mayTurnOff(_ wanted: [UInt32], lit: Set<UInt32>, virtual: Set<UInt32>) -> [UInt32] {
+        var left = lit.subtracting(virtual)
+        return wanted.filter { left.count > 1 && left.remove($0) != nil }
+    }
+
+    /// The override without the sizes this app added: what other apps wrote
+    /// stays. Nil when nothing would be left in a file this app created.
+    static func withoutSizes(_ added: [Data], in plist: [String: Any], created: Bool) -> [String: Any]? {
+        var plist = plist
+        guard var left = plist["scale-resolutions"] as? [Data] else { return plist }
+        for size in added {
+            if let index = left.lastIndex(of: size) { left.remove(at: index) }
+        }
+        plist["scale-resolutions"] = left.isEmpty ? nil : left
+        return plist.isEmpty && created ? nil : plist
+    }
+
+    /// Recheck the exact snapshot after authorization. Use only trusted
+    /// directories, and keep a unique backup before replacing or deleting.
+    static func overrideCommand(file: String, original: Data?, content: Data?) -> String {
+        guard file.hasPrefix("/"), !file.contains("'"), !file.contains("/../") else { return "exit 1" }
+        if let content {
+            guard let parsed = try? PropertyListSerialization.propertyList(from: content, format: nil),
+                  parsed is [String: Any] else { return "exit 1" }
+        }
+        let folder = (file as NSString).deletingLastPathComponent
+        var command = """
+        set -eu
+        umask 022
+        file='\(file)'
+        """
+        var directory = ""
+        for part in folder.split(separator: "/") {
+            directory += "/" + part
+            command += "\n[ ! -L '\(directory)' ] || exit 1"
+            if file.hasPrefix("/Library/Displays/") {
+                command += """
+
+                if [ -e '\(directory)' ]; then
+                    [ -d '\(directory)' ] && [ "$(/usr/bin/stat -f %u '\(directory)')" = 0 ] || exit 1
+                    mode=$(/usr/bin/stat -f %Lp '\(directory)')
+                    [ $((0$mode & 022)) = 0 ] || exit 1
+                else
+                    /bin/mkdir '\(directory)'
+                fi
+                """
+            }
+        }
+        command += """
+
+        /bin/mkdir -p '\(folder)'
+        [ ! -L "$file" ] || exit 1
+        """
+        if let original {
+            command += """
+
+            [ -f "$file" ] || exit 1
+            /usr/bin/printf '%s' '\(original.base64EncodedString())' | /usr/bin/base64 -D | /usr/bin/cmp -s - "$file"
+            """
+        } else {
+            command += "\n[ ! -e \"$file\" ] || exit 1"
+        }
+        if let content {
+            command += """
+
+            stage=$(/usr/bin/mktemp '\(folder)/.canivete.XXXXXXXX')
+            trap '/bin/rm -f "$stage"' EXIT
+            /usr/bin/printf '%s' '\(content.base64EncodedString())' | /usr/bin/base64 -D > "$stage"
+            /usr/bin/plutil -lint -s "$stage"
+            /bin/chmod 644 "$stage"
+            """
+        }
+        if original != nil {
+            command += """
+
+            backup=$(/usr/bin/mktemp "$file.canivete-backup.XXXXXXXX")
+            /bin/cp "$file" "$backup"
+            """
+        }
+        return command + (content == nil ? "\n/bin/rm \"$file\"" : "\n/bin/mv -f \"$stage\" \"$file\"")
     }
 }

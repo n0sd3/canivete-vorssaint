@@ -22,7 +22,11 @@ enum MonitorMemory {
         UserDefaults.standard.set(all, forKey: pictureKey)
     }
 
-    static func remember(colorFormat title: String, for id: CGDirectDisplayID) {
+    static func colorFormat(for id: CGDirectDisplayID) -> String? {
+        dictionary(colorKey)[MonitorControl.uuid(of: id)] as? String
+    }
+
+    static func remember(colorFormat title: String?, for id: CGDirectDisplayID) {
         var all = dictionary(colorKey)
         all[MonitorControl.uuid(of: id)] = title
         UserDefaults.standard.set(all, forKey: colorKey)
@@ -39,17 +43,29 @@ enum MonitorMemory {
         }
     }
 
-    static func restoreScreens() {
+    private static var tries: [String: [Date]] = [:]
+
+    /// A monitor can drop out and come back because of the format itself.
+    /// Three goes a minute end that circle.
+    private static func mayTry(_ uuid: String) -> Bool {
+        let recent = (tries[uuid] ?? []).filter { $0.timeIntervalSinceNow > -60 }
+        guard recent.count < 3 else { return false }
+        tries[uuid] = recent + [Date()]
+        return true
+    }
+
+    static func restoreScreens(only selected: Set<String>? = nil) {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: restoringKey) else {
             defaults.set(false, forKey: restoringKey)
             return
         }
         defaults.set(true, forKey: restoringKey)
-        for screen in MonitorControl.screens() {
+        for screen in MonitorControl.screens() where selected?.contains(screen.uuid) ?? true {
             if let title = dictionary(colorKey)[screen.uuid] as? String,
                let formats = MonitorControl.colorFormats(screen.id),
-               let wanted = formats.all.first(where: { $0.title == title }), wanted.id != formats.current {
+               let wanted = formats.all.first(where: { $0.title == title }), wanted.id != formats.current,
+               mayTry(screen.uuid) {
                 _ = MonitorControl.setColorFormat(wanted)
             }
             if let values = dictionary(pictureKey)[screen.uuid] as? [Double], values.count == 5,

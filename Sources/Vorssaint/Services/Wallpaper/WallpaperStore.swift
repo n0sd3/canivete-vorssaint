@@ -27,7 +27,7 @@ enum WallpaperStore {
     // lives with the app, not in the system wallpaper store
     static var backupURL: URL {
         let fallback = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-            .appendingPathComponent("Library/Application Support/com.vorssaint.utils",
+            .appendingPathComponent("Library/Application Support/io.github.n0sd3.canivete",
                                     isDirectory: true)
         let container = PrivateFileStore.containerURL ?? fallback
         return container.appendingPathComponent("WallpaperIndex.vorssaint-bak",
@@ -42,6 +42,10 @@ enum WallpaperStore {
 
     // move a pristine system-side bak into App Support once (older builds)
     static func migrateLegacyBackupIfNeeded() {
+        #if CANIVETE
+        // That copy belongs to the official app.
+        return
+        #else
         let backup = backupURL
         let legacy = legacySystemBackupURL
         guard !FileManager.default.fileExists(atPath: backup.path),
@@ -55,6 +59,7 @@ enum WallpaperStore {
         } catch {
             // leave legacy in place for a later apply/migrate
         }
+        #endif
     }
 
     @discardableResult
@@ -122,9 +127,11 @@ enum WallpaperStore {
         if FileManager.default.fileExists(atPath: backup.path) {
             try? FileManager.default.removeItem(at: backup)
         }
+        #if !CANIVETE
         let legacy = legacySystemBackupURL
         if FileManager.default.fileExists(atPath: legacy.path) {
             try? FileManager.default.removeItem(at: legacy)
         }
+        #endif
     }
 }

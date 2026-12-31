@@ -10,7 +10,7 @@ enum MonitorCommand {
     brightness <screen|all> [0-100|+N|-N]
     volume <screen|all> [0-100|+N|-N|mute]
     hdr <screen> on|off
-    extra on|off|<0-100>
+    extra on|off|<10-100>
     input <screen> <hdmi1|hdmi2|dp1|dp2|usbc|number>
     adjust <screen> contrast|gamma|gain|warmth <value>
     adjust <screen> invert on|off
@@ -22,7 +22,7 @@ enum MonitorCommand {
 
     /// A level written as "40", "+10" or "-10", as a fraction.
     nonisolated static func level(_ text: String, from current: Double) -> Double? {
-        guard let value = Double(text) else { return nil }
+        guard let value = Double(text), value.isFinite else { return nil }
         let relative = text.hasPrefix("+") || text.hasPrefix("-")
         return min(max((relative ? current * 100 : 0) + value, 0), 100) / 100
     }
@@ -31,7 +31,7 @@ enum MonitorCommand {
         let displays = BrightnessService.shared.displays
         if word == "all" { return displays.filter(\.isActive) }
         if word == "main" { return displays.filter { $0.id == CGMainDisplayID() } }
-        if let number = Int(word), displays.indices.contains(number - 1) { return [displays[number - 1]] }
+        if let number = Int(word), number > 0, displays.indices.contains(number - 1) { return [displays[number - 1]] }
         return Array(displays.filter { $0.label.localizedCaseInsensitiveContains(word) }.prefix(1))
     }
 
@@ -62,7 +62,7 @@ enum MonitorCommand {
             if value == "on" || value == "off" {
                 UserDefaults.standard.set(value == "on", forKey: DefaultsKey.extraBrightnessEnabled)
             } else if let percent = Int(value) {
-                UserDefaults.standard.set(min(max(percent, 0), 100), forKey: DefaultsKey.extraBrightnessLevel)
+                UserDefaults.standard.set(min(max(percent, 10), 100), forKey: DefaultsKey.extraBrightnessLevel)
             } else { return no(help) }
             ExtraBrightnessService.shared.syncWithPreferences()
             return ok()
@@ -110,18 +110,25 @@ enum MonitorCommand {
                 if service.forkDimsWithGamma(display.id) { return no("Brightness already draws on that screen.") }
                 var picture = PictureAdjuster.shared.adjustment(for: display.id)
                 if value == "reset" { picture = PictureAdjustment() }
-                else if value == "invert", rest.count > 2 { picture.inverted = rest[2] == "on" }
+                else if value == "invert", rest.count > 2, ["on", "off"].contains(rest[2]) { picture.inverted = rest[2] == "on" }
                 else {
-                    let keys: [String: WritableKeyPath<PictureAdjustment, Double>] = [
-                        "contrast": \.contrast, "gamma": \.gamma, "gain": \.gain, "warmth": \.warmth]
-                    guard let key = keys[value], rest.count > 2, let amount = Double(rest[2]) else { return no(help) }
-                    picture[keyPath: key] = amount
+                    // The ranges of the sliders.
+                    let keys: [String: (WritableKeyPath<PictureAdjustment, Double>, ClosedRange<Double>)] = [
+                        "contrast": (\.contrast, -50...50), "gamma": (\.gamma, -50...50),
+                        "gain": (\.gain, -40...40), "warmth": (\.warmth, 0...100)]
+                    guard let (key, range) = keys[value], rest.count > 2, let amount = Double(rest[2]),
+                          amount.isFinite else { return no(help) }
+                    picture[keyPath: key] = min(max(amount, range.lowerBound), range.upperBound)
                 }
                 picture.apply(to: display.id)
                 MonitorMemory.remember(picture: picture, for: display.id)
             }
-        case "disconnect", "connect":
-            for display in found where display.isActive == (verb == "disconnect") {
+        case "disconnect":
+            guard ForkMonitor.turnOff(found.filter(\.isActive)) else {
+                return no("That screen cannot be switched off: one screen has to stay on.")
+            }
+        case "connect":
+            for display in found where !display.isActive {
                 guard service.canToggleDisplay(display) else { return no("That screen cannot be switched.") }
                 service.toggleDisplay(display)
             }

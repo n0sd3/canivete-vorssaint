@@ -11,10 +11,11 @@ enum SmoothScaling {
                CGDisplayVendorNumber(id), CGDisplayModelNumber(id))
     }
 
-    private static func current(_ id: CGDirectDisplayID) -> [String: Any] {
-        guard let data = FileManager.default.contents(atPath: path(id)),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) else { return [:] }
-        return plist as? [String: Any] ?? [:]
+    /// Empty when there is no file, nil when there is one this app cannot read.
+    private static func current(_ id: CGDirectDisplayID) -> [String: Any]? {
+        guard FileManager.default.fileExists(atPath: path(id)) else { return [:] }
+        guard let data = FileManager.default.contents(atPath: path(id)) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
     private static func entries(_ id: CGDirectDisplayID) -> [Data] {
@@ -24,44 +25,85 @@ enum SmoothScaling {
             .map { Data(ForkMonitorRules.entry(width: $0.width, height: $0.height)) }
     }
 
-    static func isInstalled(_ id: CGDirectDisplayID) -> Bool {
-        let present = Set(current(id)["scale-resolutions"] as? [Data] ?? [])
+    enum State {
+        case available
+        /// Added by this app, which can take them out again.
+        case added
+        /// Another app, such as Crisp, already wrote every size.
+        case alreadyThere
+    }
+
+    /// What this app added to each file, and whether it created the file.
+    private static let recordKey = "forkScalingAdded"
+
+    private static func records() -> [String: Any] {
+        UserDefaults.standard.dictionary(forKey: recordKey) ?? [:]
+    }
+
+    private static func record(_ id: CGDirectDisplayID) -> (added: [Data], created: Bool)? {
+        guard let stored = records()[path(id)] as? [String: Any],
+              let added = stored["added"] as? [Data] else { return nil }
+        return (added, stored["created"] as? Bool ?? false)
+    }
+
+    private static func store(_ record: (added: [Data], created: Bool)?, for id: CGDirectDisplayID) {
+        var all = records()
+        all[path(id)] = record.map { ["added": $0.added, "created": $0.created] as [String: Any] }
+        UserDefaults.standard.set(all, forKey: recordKey)
+    }
+
+    static func state(_ id: CGDirectDisplayID) -> State {
+        let present = Set(current(id)?["scale-resolutions"] as? [Data] ?? [])
+        if let record = record(id), !present.isDisjoint(with: record.added) { return .added }
         let wanted = entries(id)
-        return !wanted.isEmpty && wanted.allSatisfy(present.contains)
+        return !wanted.isEmpty && wanted.allSatisfy(present.contains) ? .alreadyThere : .available
     }
 
-    /// Adds to what the file already holds and keeps one copy of the original.
-    static func install(_ id: CGDirectDisplayID) -> Bool {
-        guard CGDisplayIsBuiltin(id) == 0 else { return false }
-        var plist = current(id)
-        var all = plist["scale-resolutions"] as? [Data] ?? []
-        for entry in entries(id) where !all.contains(entry) { all.append(entry) }
-        guard !all.isEmpty else { return false }
-        plist["scale-resolutions"] = all
-        plist["DisplayVendorID"] = Int(CGDisplayVendorNumber(id))
-        plist["DisplayProductID"] = Int(CGDisplayModelNumber(id))
-        guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-        else { return false }
-        let file = path(id)
-        let folder = (file as NSString).deletingLastPathComponent
-        // The content travels inside the command, so nothing on disk can be
-        // swapped before the privileged write. The path holds only numbers.
-        return privileged("/bin/mkdir -p \(folder) && { [ ! -f \(file) ] || [ -f \(file).original ] || "
-            + "/bin/cp \(file) \(file).original; } && echo \(data.base64EncodedString()) | "
-            + "/usr/bin/base64 -D -o \(file)")
+    /// Adds to what the file already holds.
+    static func install(_ id: CGDirectDisplayID) async -> Bool {
+        guard CGDisplayIsBuiltin(id) == 0, state(id) != .added else { return false }
+        let original = FileManager.default.contents(atPath: path(id))
+        guard var plist = snapshot(original) else { return false }
+        let present = plist["scale-resolutions"] as? [Data] ?? []
+        let added = entries(id).filter { !present.contains($0) }
+        guard !added.isEmpty else { return false }
+        let created = original == nil
+        plist["scale-resolutions"] = present + added
+        guard await write(plist, original: original, for: id) else { return false }
+        store((added, created), for: id)
+        return true
     }
 
-    /// Puts back the file as it was before the first install.
-    static func remove(_ id: CGDirectDisplayID) -> Bool {
-        let file = path(id)
-        return privileged("if [ -f \(file).original ]; then /bin/mv -f \(file).original \(file); "
-            + "else /bin/rm -f \(file); fi")
+    /// Takes out only what `install` added.
+    static func remove(_ id: CGDirectDisplayID) async -> Bool {
+        guard let record = record(id), let original = FileManager.default.contents(atPath: path(id)),
+              let plist = snapshot(original), let present = plist["scale-resolutions"] as? [Data],
+              !Set(present).isDisjoint(with: record.added) else { return false }
+        guard await write(ForkMonitorRules.withoutSizes(record.added, in: plist, created: record.created),
+                          original: original, for: id) else { return false }
+        store(nil, for: id)
+        return true
     }
 
-    private static func privileged(_ command: String) -> Bool {
-        var error: NSDictionary?
-        NSAppleScript(source: "do shell script \"\(command)\" with administrator privileges")?
-            .executeAndReturnError(&error)
-        return error == nil
+    private static func snapshot(_ data: Data?) -> [String: Any]? {
+        guard let data else { return [:] }
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              plist["scale-resolutions"] == nil || plist["scale-resolutions"] is [Data] else { return nil }
+        return plist
+    }
+
+    private static func write(_ plist: [String: Any]?, original: Data?, for id: CGDirectDisplayID) async -> Bool {
+        var content: Data?
+        if let plist {
+            content = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            guard content != nil else { return false }
+        }
+        let command = ForkMonitorRules.overrideCommand(file: path(id), original: original, content: content)
+        let prompt = ForkText.pick("O Canivete vai mudar os tamanhos HiDPI deste monitor.",
+                                   "Canivete will change this monitor's HiDPI sizes.")
+        // Off the main thread: the event taps must keep answering meanwhile.
+        return await withCheckedContinuation { done in
+            AdminShell.run(command, prompt: prompt) { done.resume(returning: $0) }
+        }
     }
 }

@@ -254,7 +254,8 @@ final class VirtualScreens: ObservableObject {
               let settingsType = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
               let modeType: AnyClass = NSClassFromString("CGVirtualDisplayMode"),
               let displayType: AnyClass = NSClassFromString("CGVirtualDisplay") else { return false }
-        let name = "Vorssaint \(width)×\(height)"
+        guard (1...16384).contains(width), (1...16384).contains(height), (1...240).contains(refresh) else { return false }
+        let name = "Canivete \(width)×\(height)"
         // Two live screens must never share a serial number.
         let serial = (1...).first { number in !items.contains { $0.serial == number } } ?? 1
         let descriptor = descriptorType.init()
@@ -263,7 +264,7 @@ final class VirtualScreens: ObservableObject {
         descriptor.setValue(height * 2, forKey: "maxPixelsHigh")
         descriptor.setValue(NSValue(size: CGSize(width: Double(width) * 0.25, height: Double(height) * 0.25)),
                             forKey: "sizeInMillimeters")
-        descriptor.setValue(0x5655, forKey: "vendorID")
+        descriptor.setValue(0x4341, forKey: "vendorID")
         descriptor.setValue(width, forKey: "productID")
         descriptor.setValue(serial, forKey: "serialNum")
         descriptor.setValue(DispatchQueue.main, forKey: "queue")
@@ -306,6 +307,10 @@ final class VirtualScreens: ObservableObject {
 
 /// A named arrangement of every screen, matched by the screen's own
 /// identifier. Newer fields are optional so older presets still load.
+extension BrightnessDisplay {
+    var presetKey: String? { isBuiltIn ? "builtin" : nameKey }
+}
+
 struct MonitorPreset: Codable, Identifiable {
     struct Entry: Codable {
         let uuid: String
@@ -315,6 +320,7 @@ struct MonitorPreset: Codable, Identifiable {
         let brightness: Double?
         var hdr: Bool?
         var colorFormat: String?
+        /// Empty for the factory profile.
         var profile: String?
         var picture: [Double]?
     }
@@ -346,30 +352,87 @@ struct MonitorPreset: Codable, Identifiable {
             entry.hdr = MonitorControl.hdr(screen.id)
             entry.colorFormat = MonitorControl.colorFormats(screen.id)
                 .flatMap { formats in formats.all.first { $0.id == formats.current }?.title }
-            entry.profile = MonitorControl.profile(screen.id)?.path
+            entry.profile = MonitorControl.profile(screen.id)?.path ?? ""
             let picture = PictureAdjuster.shared.adjustment(for: screen.id)
             entry.picture = [picture.contrast, picture.gamma, picture.gain, picture.warmth,
                              picture.inverted ? 1 : 0]
             return entry
         })
         preset.virtual = VirtualScreens.shared.items.map { [$0.width, $0.height, Int($0.refresh)] }
-        preset.disconnected = BrightnessService.shared.displays.filter { !$0.isActive }.compactMap(\.nameKey)
+        preset.disconnected = BrightnessService.shared.displays.filter { !$0.isActive }.compactMap(\.presetKey)
         return preset
     }
 
+    @MainActor private static var applying: Task<Void, Never>?
+    @MainActor private static var latest = UUID()
+
+    /// In steps: a screen can only go off once another is lit, and only a
+    /// screen that is back takes its settings. A later call replaces this one.
     @MainActor
     func apply() {
-        let service = BrightnessService.shared
-        for size in virtual ?? [] where size.count == 3
-            && !VirtualScreens.shared.items.contains(where: { $0.width == size[0] && $0.height == size[1] }) {
-            _ = VirtualScreens.shared.add(width: size[0], height: size[1], refresh: Double(size[2]))
+        Self.applying?.cancel()
+        let request = UUID()
+        Self.latest = request
+        Self.applying = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            ForkMonitor.shared.presetStarted()
+            defer { if request == Self.latest { ForkMonitor.shared.presetFinished() } }
+            let service = BrightnessService.shared
+            let virtualBefore = Set(VirtualScreens.shared.items.map(\.id))
+            reconcileVirtualScreens()
+            let off = Set(disconnected ?? [])
+            func named(_ active: Bool, _ matches: (String) -> Bool) -> [BrightnessDisplay] {
+                service.displays.filter { $0.isActive == active && $0.presetKey.map(matches) == true }
+            }
+            if disconnected != nil {
+                let returning = named(false) { !off.contains($0) }.filter(service.canToggleDisplay)
+                returning.forEach(service.toggleDisplay)
+                if !returning.isEmpty || Set(VirtualScreens.shared.items.map(\.id)) != virtualBefore {
+                    await Self.settle(Set(returning.map(\.id)))
+                }
+                guard !Task.isCancelled else { return }
+                let leaving = named(true, off.contains)
+                if !leaving.isEmpty, ForkMonitor.turnOff(leaving) { await Self.settle([]) }
+                guard !Task.isCancelled else { return }
+            }
+            applyEntries()
         }
-        if let disconnected {
-            for display in service.displays where display.nameKey != nil && service.canToggleDisplay(display)
-                && display.isActive == disconnected.contains(display.nameKey!) {
-                service.toggleDisplay(display)
+    }
+
+    /// Waits, at most five seconds, for changes to finish and `ids` to show.
+    @MainActor
+    private static func settle(_ ids: Set<CGDirectDisplayID>) async {
+        for _ in 0..<20 where !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let service = BrightnessService.shared
+            if service.pendingDisplayIDs.isEmpty, ids.isSubset(of: service.drawableDisplays),
+               ids.isSubset(of: MonitorControl.screens().map(\.id)) { break }
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+    }
+
+    @MainActor
+    private func reconcileVirtualScreens() {
+        guard let virtual else { return }
+        let service = VirtualScreens.shared
+        var unused = service.items
+        for size in virtual where size.count == 3 {
+            if let index = unused.firstIndex(where: {
+                $0.width == size[0] && $0.height == size[1] && Int($0.refresh) == size[2]
+            }) {
+                unused.remove(at: index)
+            } else if !service.add(width: size[0], height: size[1], refresh: Double(size[2])) {
+                return
             }
         }
+        let physical = BrightnessService.shared.drawableDisplays.subtracting(service.items.map(\.id))
+        if !physical.isEmpty { unused.forEach { service.remove($0.id) } }
+        MonitorMemory.rememberVirtualScreens()
+    }
+
+    @MainActor
+    private func applyEntries() {
+        let service = BrightnessService.shared
         var origins: [(id: CGDirectDisplayID, origin: CGPoint)] = []
         for screen in MonitorControl.screens() {
             guard let entry = entries.first(where: { $0.uuid == screen.uuid }) else { continue }
@@ -383,12 +446,12 @@ struct MonitorPreset: Codable, Identifiable {
                 MonitorControl.apply(mode, to: screen.id)
             }
             if let title = entry.colorFormat, let formats = MonitorControl.colorFormats(screen.id),
-               let wanted = formats.all.first(where: { $0.title == title }), wanted.id != formats.current {
-                _ = MonitorControl.setColorFormat(wanted)
+               let wanted = formats.all.first(where: { $0.title == title }),
+               wanted.id == formats.current || MonitorControl.setColorFormat(wanted) {
                 MonitorMemory.remember(colorFormat: title, for: screen.id)
             }
-            if let path = entry.profile, path != MonitorControl.profile(screen.id)?.path {
-                _ = MonitorControl.setProfile(URL(fileURLWithPath: path), for: screen.id)
+            if let path = entry.profile, path != MonitorControl.profile(screen.id)?.path ?? "" {
+                _ = MonitorControl.setProfile(path.isEmpty ? nil : URL(fileURLWithPath: path), for: screen.id)
             }
             if let values = entry.picture, values.count == 5, !service.forkDimsWithGamma(screen.id) {
                 let picture = PictureAdjustment(contrast: values[0], gamma: values[1], gain: values[2],

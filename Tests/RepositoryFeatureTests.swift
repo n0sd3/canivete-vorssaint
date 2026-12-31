@@ -2047,7 +2047,9 @@ enum RepositoryFeatureTests {
             repository.source(at: "Sources/Vorssaint/Services/ShellSupport.swift"))
         let scriptRuleFiles = sudoersRuleFiles(uninstallScriptSource.components(separatedBy: "\n")
             .first { $0.hasPrefix("RULES=(") } ?? "")
-        suite.expect(!appRuleFiles.isEmpty && scriptRuleFiles == appRuleFiles,
+        // Fork: the app also names the official rules, in a branch it does not build.
+        suite.expect(scriptRuleFiles == ["/etc/sudoers.d/canivete-clamshell"]
+                && scriptRuleFiles.isSubset(of: appRuleFiles),
                "script uninstall looks for the same closed-lid rule files as the app: \(scriptRuleFiles.sorted())")
         // Restoring sleep used to be fired and forgotten at both exits. A
         // failure there leaves `pmset disablesleep 1` set system-wide, and

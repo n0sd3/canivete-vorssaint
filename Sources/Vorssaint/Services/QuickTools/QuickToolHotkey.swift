@@ -37,7 +37,7 @@ final class QuickToolHotkey {
         }
         unregister()
         Self.installSharedHandlerIfNeeded()
-        Self.instances[hotKeyID] = self
+        guard Self.instances[hotKeyID] == nil else { return false }
         let id = EventHotKeyID(signature: 0x5655_5154, id: hotKeyID) // 'VUQT'
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(shortcut.carbonKeyCode,
@@ -47,6 +47,7 @@ final class QuickToolHotkey {
             registeredShortcut = nil
             return false
         }
+        Self.instances[hotKeyID] = self
         hotKeyRef = ref
         registeredShortcut = shortcut
         claimedKey = storageKey
@@ -64,7 +65,7 @@ final class QuickToolHotkey {
         claimedKey = nil
         hotKeyRef = nil
         registeredShortcut = nil
-        Self.instances.removeValue(forKey: hotKeyID)
+        if Self.instances[hotKeyID] === self { Self.instances.removeValue(forKey: hotKeyID) }
     }
 
     /// Releases every quick tool key at once, for the moment a shortcut field

@@ -6,7 +6,7 @@
 set -e
 module="$1" bundle="$2" binary="$3" resources="$4" target="$5"
 developer="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-if ! DEVELOPER_DIR="$developer" xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+if [[ ! -d "$developer/Toolchains/XcodeDefault.xctoolchain" ]] || ! DEVELOPER_DIR="$developer" xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
     echo "  Shortcuts actions skipped: Xcode not found"
     exit 0
 fi

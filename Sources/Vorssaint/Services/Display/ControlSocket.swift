@@ -8,7 +8,9 @@ enum ControlSocket {
     struct Reply: Codable { let ok: Bool; let text: String }
 
     static var path: String {
-        NSHomeDirectory() + "/Library/Application Support/io.github.n0sd3.canivete/control.sock"
+        // The Developer build has its own, or it would take over this one.
+        NSHomeDirectory() + "/Library/Application Support/"
+            + (Bundle.main.bundleIdentifier ?? "io.github.n0sd3.canivete") + "/control.sock"
     }
 
     private static func address() -> sockaddr_un? {
@@ -32,51 +34,88 @@ enum ControlSocket {
     private static func readAll(_ descriptor: Int32) -> Data {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while data.count < 1 << 16 {
+        while data.count <= 1 << 16 {
             let count = read(descriptor, &buffer, buffer.count)
-            guard count > 0 else { break }
+            if count == 0 { return data }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { return Data() }
             data.append(contentsOf: buffer.prefix(count))
         }
-        return data
+        return Data()
     }
 
     private static func write(_ data: Data, to descriptor: Int32) {
-        _ = data.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+        data.withUnsafeBytes { bytes in
+            var sent = 0
+            while sent < bytes.count {
+                let count = Darwin.write(descriptor, bytes.baseAddress! + sent, bytes.count - sent)
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { return }
+                sent += count
+            }
+        }
     }
 
-    static func send(_ arguments: [String]) -> Reply {
+    /// A peer that left must not end this process with SIGPIPE, and one that
+    /// stopped answering must not hold it forever.
+    private static func protect(_ descriptor: Int32, seconds: Int) {
+        var one: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
+        for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
+            setsockopt(descriptor, SOL_SOCKET, option, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        }
+    }
+
+    /// `patience` is how many seconds to wait for an app still starting.
+    static func send(_ arguments: [String], patience: Int = 0) -> Reply {
         let failure = Reply(ok: false, text: "Canivete is not running.")
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard let request = try? JSONEncoder().encode(arguments) else { return failure }
+        var descriptor: Int32 = -1
+        for attempt in 0...(patience * 4) {
+            if attempt > 0 { usleep(250_000) }
+            descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard descriptor >= 0 else { return failure }
+            if withAddress({ connect(descriptor, $0, $1) }) == 0 { break }
+            close(descriptor)
+            descriptor = -1
+        }
         guard descriptor >= 0 else { return failure }
         defer { close(descriptor) }
-        guard withAddress({ connect(descriptor, $0, $1) }) == 0,
-              let request = try? JSONEncoder().encode(arguments) else { return failure }
+        var user = uid_t(), group = gid_t()
+        guard getpeereid(descriptor, &user, &group) == 0, user == getuid() else { return failure }
+        protect(descriptor, seconds: 20)
         write(request, to: descriptor)
         shutdown(descriptor, SHUT_WR)
-        return (try? JSONDecoder().decode(Reply.self, from: readAll(descriptor))) ?? failure
+        return (try? JSONDecoder().decode(Reply.self, from: readAll(descriptor)))
+            ?? Reply(ok: false, text: "Canivete did not answer.")
     }
 
     /// `handle` runs on the main thread.
     static func serve(_ handle: @escaping @Sendable ([String]) -> Reply) {
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
-                                                 withIntermediateDirectories: true)
-        unlink(path)
+                                                 withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        let directory = (path as NSString).deletingLastPathComponent
+        guard lstat(directory, &info) == 0, info.st_uid == getuid(),
+              info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o022 == 0 else { return }
+        if lstat(path, &info) == 0 {
+            guard info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFSOCK,
+                  unlink(path) == 0 else { return }
+        }
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return }
-        let mask = umask(0o177)
-        let bound = withAddress { bind(descriptor, $0, $1) }
-        umask(mask)
-        guard bound == 0, listen(descriptor, 8) == 0 else { close(descriptor); return }
+        // Nobody can connect before `listen`, so the mode is set in time.
+        guard withAddress({ bind(descriptor, $0, $1) }) == 0, chmod(path, 0o600) == 0,
+              listen(descriptor, 8) == 0 else { close(descriptor); return }
         Thread.detachNewThread {
             while true {
                 let client = accept(descriptor, nil, nil)
                 guard client >= 0 else { usleep(100_000); continue }
                 defer { close(client) }
                 var user = uid_t(), group = gid_t()
-                var timeout = timeval(tv_sec: 2, tv_usec: 0)
-                setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-                var one: Int32 = 1
-                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+                protect(client, seconds: 2)
                 guard getpeereid(client, &user, &group) == 0, user == getuid(),
                       let arguments = try? JSONDecoder().decode([String].self, from: readAll(client))
                 else { continue }

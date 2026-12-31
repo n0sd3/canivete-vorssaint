@@ -6,7 +6,7 @@ struct MonitorScalingRows: View {
     let id: CGDirectDisplayID
     let confirm: (() -> Bool, @escaping () -> Void) -> Void
     @State private var position: Double?
-    @State private var installed = false
+    @State private var state = SmoothScaling.State.available
     @State private var failed = false
 
     var body: some View {
@@ -21,28 +21,32 @@ struct MonitorScalingRows: View {
                 Slider(value: Binding(get: { position ?? Double(index) }, set: { position = $0 }),
                        in: 0...Double(sizes.count - 1), step: 1) { editing in
                     guard !editing, let position else { return }
+                    guard sizes.indices.contains(Int(position)) else { self.position = nil; return }
                     let wanted = sizes[Int(position)]
                     self.position = nil
                     guard wanted.width != current.width else { return }
                     confirm({ MonitorControl.apply(wanted, to: id) }, { _ = MonitorControl.apply(current, to: id) })
                 }
-                Text(sizes[Int(position ?? Double(index))].size).font(.caption).monospacedDigit()
+                Text(sizes[min(max(Int(position ?? Double(index)), 0), sizes.count - 1)].size).font(.caption).monospacedDigit()
             }
         }
         if CGDisplayIsBuiltin(id) == 0 {
             HStack {
                 Text(ForkText.pick("Mais tamanhos HiDPI", "More HiDPI sizes"))
                 Spacer()
-                if installed {
-                    Button(ForkText.pick("Remover", "Remove")) { installed = !SmoothScaling.remove(id) }
-                } else {
+                switch state {
+                case .added:
+                    Button(ForkText.pick("Remover", "Remove")) { change(SmoothScaling.remove) }
+                case .alreadyThere:
+                    Text(ForkText.pick("Já ativos por outro app", "Already enabled by another app"))
+                        .foregroundStyle(.secondary)
+                case .available:
                     Button(ForkText.pick("Ativar (pede senha)", "Enable (asks password)")) {
-                        installed = SmoothScaling.install(id)
-                        failed = !installed
+                        change(SmoothScaling.install)
                     }
                 }
             }
-            .onAppear { installed = SmoothScaling.isInstalled(id) }
+            .onAppear { state = SmoothScaling.state(id) }
             Text(failed ? ForkText.pick("Não foi possível gravar.", "Could not write the file.")
                         : ForkText.pick("Vale depois de reconectar o monitor ou reiniciar.",
                                         "Takes effect after reconnecting the monitor or restarting."))
@@ -59,6 +63,13 @@ struct MonitorScalingRows: View {
                     }
                 }
             }
+        }
+    }
+
+    private func change(_ action: @escaping @MainActor (CGDirectDisplayID) async -> Bool) {
+        Task { @MainActor in
+            failed = await !action(id)
+            state = SmoothScaling.state(id)
         }
     }
 }

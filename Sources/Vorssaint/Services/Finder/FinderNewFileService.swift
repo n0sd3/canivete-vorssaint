@@ -100,7 +100,9 @@ enum FinderNewFileService {
     /// Only an explicit Clear all permissions/uninstall may change it.
     static func clearExtensionPermission() -> Bool {
         #if VORSSAINT_DEVELOPMENT
-        let id = "com.vorssaint.utils.dev.finder-new-file"
+        let id = "io.github.n0sd3.canivete.dev.finder-new-file"
+        #elseif CANIVETE
+        let id = "io.github.n0sd3.canivete.finder-new-file"
         #else
         let id = "com.vorssaint.utils.finder-new-file"
         #endif

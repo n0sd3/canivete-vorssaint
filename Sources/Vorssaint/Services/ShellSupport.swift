@@ -124,6 +124,11 @@ enum AdminShell {
 /// toggle without asking for the administrator password every time.
 /// The password is asked once, when installing (or removing) the rule.
 enum Sudoers {
+    #if CANIVETE
+    // The official app keeps its own rule, installed or removed only by it.
+    static let rulePath = "/etc/sudoers.d/canivete-clamshell"
+    private static let legacyRulePaths: [String] = []
+    #else
     static let rulePath = "/etc/sudoers.d/vorssaint-clamshell"
     // Rule files written under earlier names; removed whenever the rule is
     // (re)installed or removed, so the closed-lid permission migrates without an
@@ -132,6 +137,7 @@ enum Sudoers {
         "/etc/sudoers.d/vorssaint-utils-clamshell",
         "/etc/sudoers.d/vorss-clamshell",
     ]
+    #endif
 
     /// Serializes native writes and read/reapply probes. Authorization runs
     /// separately with probes suspended, so a probe cannot resurrect a stale

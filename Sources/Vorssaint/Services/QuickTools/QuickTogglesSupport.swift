@@ -109,6 +109,7 @@ enum QuickTogglesSupport {
     static let vorssaintBundleIdentifiers = [
         "com.vorssaint.utils",
         "com.vorssaint.utils.dev",
+        "io.github.n0sd3.canivete", "io.github.n0sd3.canivete.dev",
     ]
 
     /// `NSApplication.ActivationPolicy.regular.rawValue`. Kept as an Int so this

@@ -46,7 +46,11 @@ enum RecordingSharingSupport {
     }
 
     static let productionEndpoint = URL(string: "https://screenshots.vorssaint.com")!
+    #if CANIVETE
+    static let developerBundleIdentifier = "io.github.n0sd3.canivete.dev"
+    #else
     static let developerBundleIdentifier = "com.vorssaint.utils.dev"
+    #endif
     /// Leaves transport headroom below the public 100 MB request ceiling.
     static let maximumUploadBytes = 96_000_000
     static let targetUploadBytes = 90_000_000

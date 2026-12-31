@@ -67,7 +67,7 @@ struct ConnectDisplayIntent: AppIntent {
 
 /// Off the main actor: the app answers the socket on its main thread.
 private func send(_ words: [String]) async throws -> some IntentResult {
-    let reply = await Task.detached { ControlSocket.send(words) }.value
+    let reply = await Task.detached { ControlSocket.send(words, patience: 8) }.value
     guard reply.ok else { throw DisplayIntentError(message: reply.text) }
     return .result()
 }

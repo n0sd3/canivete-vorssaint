@@ -30,6 +30,7 @@ struct MonitorExtrasRows: View {
         }
         Toggle(ForkText.pick("Manter telas desconectadas ao reiniciar", "Keep displays off across restarts"),
                isOn: $keepOff)
+            .onChange(of: keepOff) { _, enabled in ForkMonitor.shared.keepOffChanged(enabled) }
         if NSScreen.screens.contains(where: { $0.safeAreaInsets.top > 0 }) {
             Toggle(ForkText.pick("Esconder o notch", "Hide the notch"), isOn: $notch)
                 .onChange(of: notch) { _, _ in ForkMonitor.shared.sync() }
@@ -37,6 +38,7 @@ struct MonitorExtrasRows: View {
         if BrightnessService.shared.displays.contains(where: \.isBuiltIn) {
             Toggle(ForkText.pick("Desligar a tela interna com monitor externo",
                                  "Turn the built-in screen off while docked"), isOn: $docked)
+                .onChange(of: docked) { _, _ in ForkMonitor.shared.dockedOptionChanged() }
         }
         Text(ForkText.pick("Atalhos de volume do monitor", "Monitor volume shortcuts"))
         VolumeShortcut(title: ForkText.pick("Aumentar", "Up"), key: ForkMonitor.volumeKeys[0])

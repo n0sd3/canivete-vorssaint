@@ -105,13 +105,13 @@ struct MetricsTests {
                 ReleaseDigestTests.run(suite)
             }),
             ("repository", { RepositoryFeatureTests.run(suite) }),
+            ("fork-monitor", { ForkMonitorTests.run(suite) }),
             ("screenshots", {
                 ScreenshotClipboardTests.run(suite)
                 ScreenshotAutoCopyTests.run(suite)
                 ScreenshotAutoBackdropTests.run(suite)
                 DictationTextTests.run(suite)
                 ScreenBlackoutTests.run(suite)
-                ForkMonitorTests.run(suite)
                 ScreenshotCanvasSupportTests.run(suite)
                 ScreenshotImageLayerTests.run(suite)
                 ScreenshotImageImportTests.run(suite)

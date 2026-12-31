@@ -23,9 +23,6 @@ No GitHub do projeto original, use *Watch > Custom > Releases* para ser avisado.
 Se o `git push` recusar arquivos de `.github/workflows`, rode antes
 `gh auth refresh -s workflow`.
 
-Ainda não instale este build por cima do Vorssaint oficial: o atualizador
-interno baixaria a versão oficial sobre o fork.
-
 ## Identidade
 
 O fork se instala como **Canivete** (`io.github.n0sd3.canivete`), ao lado do

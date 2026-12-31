@@ -12,6 +12,7 @@ cd "$(dirname "$0")"
 
 # The icon catalog and the bundle are staged in temp dirs; sweep both however
 # the script ends.
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$PWD/build/objects/ModuleCache}"
 ICON_TMP=""
 STAGE_TMP=""
 
@@ -26,7 +27,7 @@ trap cleanup EXIT
 # into the build sweeps like any other ending.
 trap 'exit 1' INT TERM HUP
 
-# Flags: --dev builds the local-only "Vorssaint (Developer)" variant (its own
+# Flags: --dev builds the local-only "Canivete (Developer)" variant (its own
 # bundle id, so it coexists with the official app); --install puts it in /Applications.
 DEV=0
 INSTALL=0
@@ -43,10 +44,10 @@ for arg in "$@"; do
 done
 
 if (( DEV )); then
-    APP_NAME="Vorssaint (Developer)"
-    EXECUTABLE="VorssaintDeveloper"
-    APP_BUNDLE_ID="com.vorssaint.utils.dev"
-    BUILD_VARIANT_FLAGS=(-D VORSSAINT_DEVELOPMENT)
+    APP_NAME="Canivete (Developer)"
+    EXECUTABLE="CaniveteDeveloper"
+    APP_BUNDLE_ID="io.github.n0sd3.canivete.dev"
+    BUILD_VARIANT_FLAGS=(-D VORSSAINT_DEVELOPMENT -D CANIVETE)
     APP_OPTIMIZATION_FLAGS=(-Onone)
     BUILD_CONFIGURATION="debug"
 else
@@ -66,7 +67,7 @@ NOW_PLAYING_ADAPTER_ID="$APP_BUNDLE_ID.now-playing"
 NOW_PLAYING_ADAPTER="libVorssaintNowPlaying.dylib"
 TARGET="arm64-apple-macosx14.0"
 ENTITLEMENTS="Resources/Vorssaint.entitlements"
-LEGACY_IDENTITY="Vorssaint Utils Signing"
+LEGACY_IDENTITY="Canivete Signing"
 
 developer_id_identity() {
     security find-identity -v -p codesigning 2>/dev/null \
@@ -82,8 +83,8 @@ legacy_identity_installed() {
     local probe signed=1
     # A locked keychain still lists its identities but cannot sign with them,
     # and this one is locked after every reboot; unlock it before asking.
-    security unlock-keychain -p vorssaint-signing \
-        "$HOME/Library/Keychains/vorssaint-signing.keychain-db" 2>/dev/null || true
+    security unlock-keychain -p canivete-signing \
+        "$HOME/Library/Keychains/canivete-signing.keychain-db" 2>/dev/null || true
     probe="$(mktemp)"
     cp /bin/echo "$probe"
     /usr/bin/codesign --force --strip-disallowed-xattrs --sign "$LEGACY_IDENTITY" "$probe" \
@@ -216,7 +217,7 @@ fi
 # Prefer the macOS 26 SDK when present: the 27 SDK turns SwiftUI property wrappers
 # into macros (SwiftUIMacros plugin) that the Command Line Tools cannot load yet.
 PINNED_SDK="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk"
-if [[ -n "${DEVELOPER_DIR:-}" ]]; then
+if [[ -n "${DEVELOPER_DIR:-}" && "${DEVELOPER_DIR%/}" != "/Library/Developer/CommandLineTools" ]]; then
     SDK="$(xcrun --show-sdk-path)"
 elif [[ -d "$PINNED_SDK" ]]; then
     SDK="$PINNED_SDK"
@@ -275,6 +276,10 @@ xcrun clang -O3 -std=c99 -target "$TARGET" -isysroot "$SDK" \
     -c Sources/RecorderGIFCodec/vendor/cgif/cgif_raw.c -o "$GIF_CODEC_OBJECTS[2]"
 
 if (( TEST )); then
+    # Keep test domains and their cleanup outside the real user profile.
+    STAGE_TMP="$(mktemp -d)"
+    export HOME="$STAGE_TMP" CFFIXED_USER_HOME="$STAGE_TMP"
+    mkdir -p "$HOME/Library/Preferences"
     python3 Tests/generate_sources.py
     TEST_OBJECT_DIR="build/objects/tests"
     mkdir -p "$TEST_OBJECT_DIR"
@@ -650,7 +655,7 @@ if (( TEST )); then
     TEST_OUTPUT_FILE_MAP="$TEST_OBJECT_DIR/output-file-map.json"
     write_swift_output_file_map "$TEST_OUTPUT_FILE_MAP" "$TEST_OBJECT_DIR" "${TEST_SOURCES[@]}"
     echo "▸ Building & running tests against $(basename "$SDK")…"
-    swiftc -Onone -incremental -enable-batch-mode -j "$(sysctl -n hw.logicalcpu)" \
+    swiftc -Onone -incremental -enable-batch-mode -j "$(sysctl -n hw.logicalcpu 2>/dev/null || echo 4)" \
         -module-name VorssaintTests -output-file-map "$TEST_OUTPUT_FILE_MAP" \
         -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" \
         "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
@@ -701,7 +706,7 @@ write_swift_output_file_map "$APP_OUTPUT_FILE_MAP" "$APP_OBJECT_DIR" "${APP_SOUR
 # each file's compiler parses the whole module again: a clean release took a
 # quarter of an hour. Batches share that work and run on every core, and the
 # optimization stays per file, as before.
-swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysctl -n hw.logicalcpu)" \
+swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysctl -n hw.logicalcpu 2>/dev/null || echo 4)" \
     -output-file-map "$APP_OUTPUT_FILE_MAP" \
     -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
     "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" \
@@ -807,6 +812,7 @@ if (( ! DEV )); then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_BUNDLE_ID" "$PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $APP_BUNDLE_ID.finder-new-file" "$PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 canivete-new-file" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :UTExportedTypeDeclarations:0:UTTypeIdentifier $APP_BUNDLE_ID.finder-new-file.reorder" "$PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXECUTABLE" "$PLIST"
@@ -817,7 +823,7 @@ if (( ! DEV )); then
     # Permission prompts and Finder strings name the app too.
     find "$STAGE/Contents" -name '*.strings' -o -name 'Info.plist' | while IFS= read -r file; do
         plutil -convert xml1 "$file" 2>/dev/null || true
-        sed -i '' '/<key>/!s/[[:<:]]Vorssaint[[:>:]]/Canivete/g; s/^\(".*" = ".*\)Vorssaint/\1Canivete/g' "$file"
+        sed -i '' -e '/© /b' -e '/<key>/!s/[[:<:]]Vorssaint[[:>:]]/Canivete/g; s/^\(".*" = ".*\)Vorssaint/\1Canivete/g' "$file"
     done
 fi
 if (( DEV )); then
@@ -825,7 +831,7 @@ if (( DEV )); then
     # official app, with its own permissions, preferences and login item.
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_BUNDLE_ID" "$STAGE/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $APP_BUNDLE_ID.finder-new-file" "$STAGE/Contents/Info.plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 vorssaint-dev-new-file" "$STAGE/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 canivete-dev-new-file" "$STAGE/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$STAGE/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$STAGE/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXECUTABLE" "$STAGE/Contents/Info.plist"
@@ -834,6 +840,7 @@ if (( DEV )); then
     /usr/libexec/PlistBuddy -c "Set :BundleProgram Contents/Library/LaunchServices/$FAN_HELPER_ID" "$FAN_PLIST"
     /usr/libexec/PlistBuddy -c "Delete :MachServices:com.vorssaint.utils.fan-control" "$FAN_PLIST"
     /usr/libexec/PlistBuddy -c "Add :MachServices:$FAN_HELPER_ID bool true" "$FAN_PLIST"
+    /usr/libexec/PlistBuddy -c "Set :UTExportedTypeDeclarations:0:UTTypeIdentifier io.github.n0sd3.canivete.finder-new-file.reorder" "$STAGE/Contents/Info.plist"
     # Stamp the source commit + build time so the running dev app shows (in About)
     # exactly which code it was compiled from. Lets you verify it matches HEAD before
     # testing, instead of unknowingly running a stale build. Dev-only; never shipped.
@@ -854,7 +861,11 @@ FAN_HELPER_VERSION="$(
     "$STAGE/Contents/Info.plist"
 printf 'APPL????' > "$STAGE/Contents/PkgInfo"
 (( DEV )) || zsh Tools/appintents.sh "$EXECUTABLE" "$APP_BUNDLE_ID" "$STAGE/Contents/MacOS/$EXECUTABLE" \
-    "$STAGE/Contents/Resources" "$TARGET"
+    "$STAGE/Contents/Resources" "$TARGET" || {
+    # Only the Shortcuts actions depend on it; the app is complete without them.
+    rm -rf "$STAGE/Contents/Resources/Metadata.appintents"
+    echo "  ⚠ Shortcuts actions skipped: their metadata could not be written" >&2
+}
 cp build/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
 cp Sources/RecorderGIFCodec/vendor/cgif/LICENSE "$STAGE/Contents/Resources/cgif-LICENSE.txt"
 cp ThirdParty/Crisp-LICENSE.txt ThirdParty/Crisp-ACKNOWLEDGMENTS.md "$STAGE/Contents/Resources/"
@@ -882,7 +893,7 @@ xattr -c -r "$STAGE" 2>/dev/null || true
 #      notarization), the app's entitlements and a secure timestamp. Gives a
 #      stable, team-based designated requirement, so permissions persist across
 #      updates AND Gatekeeper shows no "unverified developer" warning.
-#   2. "Vorssaint Utils Signing" — the legacy stable self-signed identity, kept
+#   2. "Canivete Signing" — the legacy stable self-signed identity, kept
 #      as a fallback so contributors without a Developer ID still get a constant
 #      designated requirement across their local builds.
 #   3. Ad-hoc — fresh clone with no identity at all.
@@ -1051,8 +1062,12 @@ fi
 
 if (( INSTALL )); then
     echo "▸ Installing into /Applications…"
-    stop_process "$EXECUTABLE"
     INSTALL_DEST="/Applications/$APP_NAME.app"
+    if [[ -L "$INSTALL_DEST" ]] || { [[ -e "$INSTALL_DEST" ]] && [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INSTALL_DEST/Contents/Info.plist" 2>/dev/null)" != "$APP_BUNDLE_ID" ]]; }; then
+        print -u2 "Refusing to replace an unrecognized bundle at $INSTALL_DEST"
+        exit 1
+    fi
+    stop_process "$EXECUTABLE"
     rm -rf "$INSTALL_DEST"
     ditto --noextattr --noqtn "$STAGE" "$INSTALL_DEST"
     sign_installed_bundle "$INSTALL_DEST"

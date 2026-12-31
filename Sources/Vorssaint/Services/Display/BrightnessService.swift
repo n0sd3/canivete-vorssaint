@@ -1088,6 +1088,9 @@ final class BrightnessService: ObservableObject {
         deferredRestoration.record(display.id, result: .success)
         syncLidObserver()
         if enabled && !unmanaged { Self.forgetDisplaySwitchedOff(display.id) }
+        #if CANIVETE || VORSSAINT_DEVELOPMENT
+        MainActor.assumeIsolated { ForkMonitor.shared.switched(display, enabled: enabled) }
+        #endif
         finishDisplayToggle(id: display.id, enabled: enabled, failure: nil)
     }
 
@@ -1139,6 +1142,15 @@ final class BrightnessService: ObservableObject {
             log.error("refused to reconfigure display \(id) off the main thread")
             return .failed
         }
+        #if CANIVETE || VORSSAINT_DEVELOPMENT
+        if !enabled {
+            let topology = currentTopology()
+            let lit = drawableDisplayIDs(online: topology.online, active: topology.active)
+                .subtracting(VirtualScreens.shared.items.map(\.id))
+            guard BrightnessSupport.canDisableDisplay(drawableDisplayIDs: lit, target: id) else { return .failed }
+            ScreenBlackout.shared.restoreAll()
+        }
+        #endif
         guard let configure = DisplayConfigurationBridge.configureEnabled else { return .failed }
         guard BrightnessSupport.canConfigureDisplay(
             enabled: enabled, isBuiltIn: CGDisplayIsBuiltin(id) != 0,
