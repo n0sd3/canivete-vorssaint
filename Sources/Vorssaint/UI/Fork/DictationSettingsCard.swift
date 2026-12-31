@@ -47,7 +47,15 @@ private struct DictationSettingsContent: View {
             locales = await SpeechTranscriber.supportedLocales.map(\.identifier).sorted()
             history = DictationHistory.all()
         }
-        .task(id: locale) { installed = await DictationTranscription.isInstalled(Locale(identifier: locale)) }
+        .task(id: locale) {
+            downloadError = false
+            let available = await DictationTranscription.isInstalled(Locale(identifier: locale))
+            guard !Task.isCancelled else { return }
+            installed = available
+        }
+        .onChange(of: service.phase) { _, phase in
+            if phase == .idle { history = DictationHistory.all() }
+        }
     }
 
     @ViewBuilder private var options: some View {
@@ -69,6 +77,7 @@ private struct DictationSettingsContent: View {
                 Text(Locale.current.localizedString(forIdentifier: $0) ?? $0).tag($0)
             }
         }
+        .disabled(download != nil)
         if !installed {
             HStack {
                 if let download {
@@ -121,11 +130,11 @@ private struct DictationSettingsContent: View {
         Task {
             do {
                 try await DictationTranscription.installModel(for: Locale(identifier: wanted)) { progress in
-                    Task { @MainActor in download = progress }
+                    download = progress
                 }
             } catch { downloadError = true }
+            installed = await DictationTranscription.isInstalled(Locale(identifier: wanted))
             download = nil
-            installed = await DictationTranscription.isInstalled(Locale(identifier: locale))
         }
     }
 }

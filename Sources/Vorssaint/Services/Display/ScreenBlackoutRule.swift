@@ -12,6 +12,11 @@ enum ScreenBlackoutRule {
         return .blackOut
     }
 
+    // Reserve absolute black for the extra press, including extended DDC dimming.
+    static func dimFactor(_ factor: Float, enabled: Bool) -> Float {
+        enabled ? max(0.01, factor) : factor
+    }
+
     /// False for a gamma table that already shows nothing.
     static func showsPicture(_ channels: ArraySlice<Float>...) -> Bool {
         channels.contains { $0.contains { $0 > 0.001 } }

@@ -25,16 +25,17 @@ final class DictationTranscription: @unchecked Sendable {
 
     /// Fetches the system's model for this language when it is not here yet.
     static func installModel(for locale: Locale,
-                             progress: @escaping @Sendable (Progress) -> Void) async throws {
+                             progress: @escaping @MainActor @Sendable (Progress) -> Void) async throws {
         let module = try await transcriber(for: locale)
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-            progress(request.progress)
+            await progress(request.progress)
             try await request.downloadAndInstall()
         }
     }
 
     static func isInstalled(_ locale: Locale) async -> Bool {
-        let wanted = locale.identifier(.bcp47)
+        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { return false }
+        let wanted = supported.identifier(.bcp47)
         return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
     }
 

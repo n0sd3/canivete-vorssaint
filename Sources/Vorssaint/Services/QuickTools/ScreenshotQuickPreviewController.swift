@@ -29,6 +29,7 @@ final class ScreenshotQuickPreviewController {
     }
 
     private let capture: ScreenshotSelectionController.Capture
+    private lazy var previewImage = ScreenshotAutoBackdrop.decorated(capture.image, scale: capture.scale)
     private let strings: ScreenshotFeatureStrings
     private let defaultAction: ScreenshotDefaultAction
     /// Runs one action and reports which sub-actions actually happened —
@@ -97,7 +98,7 @@ final class ScreenshotQuickPreviewController {
         let presentationPolicy = ScreenshotSupport.confirmationPreviewPresentationPolicy(
             dismissInterval: baseDismissDuration,
             defaults: .standard)
-        let thumbnail = Self.thumbnail(for: ScreenshotAutoBackdrop.decorated(capture.image, scale: capture.scale).image)
+        let thumbnail = Self.thumbnail(for: previewImage.image)
         if wantsNotch {
             let embeddedContent = makePreviewView(
                 thumbnail: thumbnail,
@@ -182,7 +183,7 @@ final class ScreenshotQuickPreviewController {
             perform: { [weak self] action in self?.perform(action) },
             dragItem: { [weak self] in
                 guard let self else { return NSItemProvider() }
-                let shown = ScreenshotAutoBackdrop.decorated(self.capture.image, scale: self.capture.scale)
+                let shown = self.previewImage
                 return ScreenshotService.dragItemProvider(image: shown.image,
                                                           scale: shown.scale,
                                                           strings: self.strings)

@@ -4,6 +4,12 @@
 /// Fork addition: when a brightness key turns the screen black.
 enum ScreenBlackoutTests {
     static func run(_ suite: TestSuite) {
+        suite.expect(ScreenBlackoutRule.dimFactor(0, enabled: true) > 0.001,
+                     "minimum software brightness leaves a restorable picture")
+        suite.expect(ScreenBlackoutRule.dimFactor(0, enabled: false) == 0,
+                     "disabled blackout preserves the original dimming range")
+        suite.expect(ScreenBlackoutRule.dimFactor(0.25, enabled: true) == 0.25,
+                     "ordinary software brightness remains unchanged")
         func act(_ increase: Bool, _ isRepeat: Bool, _ level: Double?, _ black: Bool) -> ScreenBlackoutRule.Action {
             ScreenBlackoutRule.action(increase: increase, isRepeat: isRepeat, level: level, isBlack: black)
         }

@@ -76,6 +76,10 @@ final class ScreenBlackout {
         else { return false }
         saved[display] = Saved(red: Array(red.prefix(Int(count))), green: Array(green.prefix(Int(count))),
                                blue: Array(blue.prefix(Int(count))), fingerprint: Self.fingerprint(display))
+        // Only the first display receives an immediate value from the subscription.
+        if let current = BrightnessService.shared.displays.first(where: { $0.id == display }) {
+            saved[display]?.level = current.brightness
+        }
         watch()
         return true
     }
@@ -135,7 +139,7 @@ final class ScreenBlackout {
             if display.brightness > table.level + 0.001 {
                 restore(id)
             } else {
-                saved[id]?.level = display.brightness
+                saved[id]?.level = min(table.level, display.brightness)
             }
         }
     }

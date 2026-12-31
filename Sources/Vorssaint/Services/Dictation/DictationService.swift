@@ -87,6 +87,7 @@ final class DictationService: ObservableObject {
     // A quick tap leaves it recording until the next press; holding records
     // for as long as the key is down.
     private func pressed() {
+        guard hotkey.isRegistered, defaults.bool(forKey: DefaultsKey.dictationEnabled) else { return }
         switch phase {
         case .idle:
             pressedAt = Date()
@@ -153,12 +154,12 @@ final class DictationService: ObservableObject {
     private func startAudio(feeding work: DictationTranscription) throws {
         let engine = AVAudioEngine()
         let node = engine.inputNode
-        if let uid = defaults.string(forKey: DefaultsKey.dictationMicrophone), !uid.isEmpty,
-           let device = AVCaptureDevice(uniqueID: uid).flatMap({ Self.audioDevice(uid: $0.uniqueID) }),
-           let unit = node.audioUnit {
-            var id = device
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                 &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        if let uid = defaults.string(forKey: DefaultsKey.dictationMicrophone), !uid.isEmpty {
+            guard var id = Self.audioDevice(uid: uid), let unit = node.audioUnit,
+                  AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                       &id, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+                throw DictationTranscription.Failure.noAudioFormat
+            }
         }
         let format = node.outputFormat(forBus: 0)
         // A tap whose rate differs from the hardware's raises an exception

@@ -347,6 +347,8 @@ final class BrightnessService: ObservableObject {
         /// monitor's curve from ever being written to another.
         var fingerprint: String
         var needsVerification = false
+        // The blackout floor can make the physical scale differ from the slider.
+        var appliedFactor: Float?
 
         func matches(_ original: GammaTable, scaledBy factor: Float) -> Bool {
             // Allow one quantization step on a 10-bit transfer table.
@@ -439,12 +441,10 @@ final class BrightnessService: ObservableObject {
     private init() {
         SessionActivity.shared.onChange { [weak self] _ in self?.syncKeyTap() }
         displayBrightnessDecreaseHotkey.onPress = { [weak self] in
-            guard let self, !self.blackoutConsumesShortcut(increase: false) else { return }
-            self.stepDisplayBrightness(delta: -BrightnessSupport.brightnessKeyStep)
+            self?.stepDisplayBrightness(delta: -BrightnessSupport.brightnessKeyStep)
         }
         displayBrightnessIncreaseHotkey.onPress = { [weak self] in
-            guard let self, !self.blackoutConsumesShortcut(increase: true) else { return }
-            self.stepDisplayBrightness(delta: BrightnessSupport.brightnessKeyStep)
+            self?.stepDisplayBrightness(delta: BrightnessSupport.brightnessKeyStep)
         }
         keyboardBrightnessDecreaseHotkey.onPress = { [weak self] in
             self?.stepKeyboardLight(direction: -1)
@@ -663,6 +663,7 @@ final class BrightnessService: ObservableObject {
             followsPointer: UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled),
             pointerDisplay: pointerDisplay, primaryDisplay: CGMainDisplayID(), eligible: eligible),
               let method = displays.first(where: { $0.id == id })?.method else { return }
+        if blackoutConsumes(increase: delta > 0, isRepeat: false, display: id) { return }
         step(id, method: method, delta: keyStep.limited(delta),
              showOSD: UserDefaults.standard.bool(forKey: DefaultsKey.brightnessOSDEnabled))
     }
@@ -687,8 +688,8 @@ final class BrightnessService: ObservableObject {
         // it, otherwise the system's own target.
         let target = UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled)
             ? pointerDisplayID : systemKeyTarget?.id
-        guard blackoutConsumes(increase: increases, isRepeat: press.isRepeat,
-                               display: target ?? CGMainDisplayID()) else { return false }
+        guard let target, blackoutConsumes(increase: increases, isRepeat: press.isRepeat,
+                                            display: target) else { return false }
         blackoutSwallowed.insert(increases)
         return true
     }
@@ -697,14 +698,6 @@ final class BrightnessService: ObservableObject {
         let pointer = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }
             .flatMap { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
-    }
-
-    /// Fork: the brightness shortcuts act on the main screen, or on the one
-    /// under the pointer.
-    private func blackoutConsumesShortcut(increase: Bool) -> Bool {
-        let follows = UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled)
-        return blackoutConsumes(increase: increase, isRepeat: false,
-                                display: (follows ? pointerDisplayID : nil) ?? CGMainDisplayID())
     }
 
     private func blackoutConsumes(increase: Bool, isRepeat: Bool, display id: CGDirectDisplayID) -> Bool {
@@ -2590,7 +2583,7 @@ final class BrightnessService: ObservableObject {
                         needsGammaRetry = true
                         continue
                     }
-                    if live.matches(baseline, scaledBy: Float(factor)) {
+                    if live.matches(baseline, scaledBy: baseline.appliedFactor ?? Float(factor)) {
                         gammaBaselines[id]?.needsVerification = false
                         continue
                     }
@@ -3182,13 +3175,16 @@ final class BrightnessService: ObservableObject {
             }
             return restored
         }
-        let factor = BrightnessSupport.softwareDimFactor(for: value)
+        let factor = ScreenBlackoutRule.dimFactor(
+            BrightnessSupport.softwareDimFactor(for: value),
+            enabled: UserDefaults.standard.bool(forKey: DefaultsKey.screenBlackoutEnabled))
         let red = BrightnessSupport.scaledGammaTable(baseline.red, factor: factor)
         let green = BrightnessSupport.scaledGammaTable(baseline.green, factor: factor)
         let blue = BrightnessSupport.scaledGammaTable(baseline.blue, factor: factor)
         let applied = CGSetDisplayTransferByTable(id, baseline.count, red, green, blue) == .success
         if applied {
             dimmedDisplays.insert(id)
+            gammaBaselines[id]?.appliedFactor = factor
             stateLock.withLock { lastApplied[id] = value }
         }
         return applied
