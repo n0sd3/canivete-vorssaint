@@ -138,11 +138,14 @@ private struct ScreenRow: View {
     var body: some View {
         let id = screen.id
         let current = MonitorControl.currentMode(id)
-        let modes = MonitorControl.modes(id)
-        VStack(alignment: .leading, spacing: 8) {
+        var modes = MonitorControl.modes(id)
+        // A hidden mode reads back without its number; show it all the same.
+        let selected = modes.first { $0.key == current?.key }
+        if selected == nil, let current { modes.insert(current, at: 0) }
+        return VStack(alignment: .leading, spacing: 8) {
             Text(screen.name).font(.subheadline.bold())
             Picker(ForkText.pick("Resolução", "Resolution"), selection: Binding(
-                get: { current },
+                get: { selected ?? current },
                 set: { wanted in
                     guard let wanted, let current else { return }
                     confirm({ MonitorControl.apply(wanted, to: id) }, { MonitorControl.apply(current, to: id) })
@@ -180,6 +183,7 @@ private struct ScreenRow: View {
                     }
                 }
             }
+            MonitorPictureRows(id: id, confirm: confirm)
         }
     }
 

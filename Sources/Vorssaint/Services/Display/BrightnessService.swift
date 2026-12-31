@@ -4269,3 +4269,14 @@ extension BrightnessService {
         }
     }
 }
+
+extension BrightnessService {
+    /// Fork: true when brightness itself draws with this screen's gamma table,
+    /// which picture adjustment must then leave alone.
+    func forkDimsWithGamma(_ id: CGDirectDisplayID) -> Bool {
+        stateLock.withLock {
+            guard let route = routes[id] else { return false }
+            return route.method == .software || route.extendedDimming
+        }
+    }
+}

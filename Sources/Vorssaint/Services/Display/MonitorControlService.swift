@@ -19,6 +19,9 @@ enum MonitorControl {
     struct Mode: Codable, Hashable {
         let width, height, pixelWidth: Int
         let refresh: Double
+        /// The private mode number, for modes CoreGraphics does not list.
+        var hidden: Int32?
+        var key: String { "\(width)x\(height)x\(pixelWidth)@\(Int(refresh.rounded()))" }
         var isHiDPI: Bool { pixelWidth > width }
         var size: String { "\(width) × \(height)" + (isHiDPI ? " HiDPI" : "") }
     }
@@ -51,7 +54,8 @@ enum MonitorControl {
 
     /// Largest first, HiDPI before plain at the same size.
     static func modes(_ id: CGDirectDisplayID) -> [Mode] {
-        Set(rawModes(id).map(describe)).sorted {
+        let listed = Array(Set(rawModes(id).map(describe)))
+        return (listed + hiddenModes(id, known: listed)).sorted {
             ($0.width, $0.height, $0.pixelWidth, $0.refresh) > ($1.width, $1.height, $1.pixelWidth, $1.refresh)
         }
     }
@@ -62,6 +66,7 @@ enum MonitorControl {
 
     @discardableResult
     static func apply(_ mode: Mode, to id: CGDirectDisplayID) -> Bool {
+        if let hidden = mode.hidden { return applyHidden(hidden, to: id) }
         guard let raw = rawModes(id).first(where: { describe($0) == mode }) else { return false }
         return configure { CGConfigureDisplayWithDisplayMode($0, id, raw, nil) == .success }
     }
