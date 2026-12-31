@@ -1,6 +1,10 @@
-# Canivete
+# Canivete (Vorssaint)
 
-Fork pessoal do [Vorssaint](https://github.com/vorssaint/vorssaint-utils), um app de barra de menus para macOS.
+## Por que esta versão existe
+
+Criei esta versão para suprir algumas necessidades pessoais que eu tinha. Como elas também podem ser úteis a outras pessoas, publiquei.
+
+É um fork do [Vorssaint](https://github.com/vorssaint/vorssaint-utils), um app de barra de menus para macOS.
 
 **[Ler o README original do Vorssaint](../README.md)** para conhecer tudo o que o app já faz. Esta página mostra só o que o Canivete tem de diferente.
 
@@ -22,7 +26,7 @@ Fork pessoal do [Vorssaint](https://github.com/vorssaint/vorssaint-utils), um ap
 - Volume pelo teclado também em um monitor que não informa número de série, quando ele é o único externo.
 
 ### Mouse Delux M900 PRO 8K
-- Bateria na barra de menus, com aviso de carga baixa.
+- Bateria na barra de menus, junto do ícone do app ou em um ícone separado, com aviso de carga baixa.
 - DPI e cores, polling, opções do sensor, luz, repouso e debounce.
 - Função de cada botão, macros gravadas no mouse e botões que rodam scripts.
 - Vários perfis, pelo receptor 2.4G ou pelo cabo.
@@ -32,7 +36,11 @@ Fork pessoal do [Vorssaint](https://github.com/vorssaint/vorssaint-utils), um ap
 ## Identidade
 
 - Instala como **Canivete** (`io.github.n0sd3.canivete`), ao lado do Vorssaint oficial, com ícone próprio.
-- O atualizador do app só abre a página da versão nova do projeto original.
+- Quando o Vorssaint original lança uma versão, o app só avisa; não se atualiza sozinho. A versão nova entra pelo processo abaixo.
+
+## Agentes de código
+
+Quem usa um agente de código neste projeto deve seguir o [AGENTS.md](../AGENTS.md).
 
 ## Compilar e instalar
 

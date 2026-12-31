@@ -9,6 +9,7 @@ import SwiftUI
 /// the same notes that ship with the release — so the user can decide before any
 /// download starts. Opened from both the Settings install button and the menu
 /// panel's update banner. Reuses `ReleaseNotesContent`.
+#if !CANIVETE
 struct UpdatePreviewView: View {
     let version: String
     let notes: String?
@@ -71,6 +72,8 @@ struct UpdatePreviewView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
+
+#endif
 
 struct UpdateShowcaseIntroView: View {
     var onClose: () -> Void

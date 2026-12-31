@@ -15,13 +15,20 @@ struct NotchUpdateControl: View {
         switch updates.state {
         case let .available(version):
             let tint: Color = UpdateServiceSupport.SemanticVersion(raw: version)?.isPrerelease == true ? .orange : .blue
-            let title = "\(l10n.s.updateBannerTitle), \(l10n.s.versionPrefix) \(version)"
+            #if CANIVETE
+            let actionTitle = ForkText.pick("Ver novidades", "See what’s new")
+            let offerTitle = ForkText.pick("Vorssaint atualizado", "Vorssaint was updated")
+            #else
+            let actionTitle = l10n.s.updateBannerAction
+            let offerTitle = l10n.s.updateBannerTitle
+            #endif
+            let title = "\(offerTitle), \(l10n.s.versionPrefix) \(version)"
             Button(action: action) {
                 Group {
                     if compact {
                         Image(systemName: "arrow.down.circle.fill")
                     } else {
-                        Label(l10n.s.updateBannerAction, systemImage: "arrow.down.circle.fill")
+                        Label(actionTitle, systemImage: "arrow.down.circle.fill")
                     }
                 }
                 .font(.system(size: 11, weight: .semibold))
@@ -34,7 +41,7 @@ struct NotchUpdateControl: View {
             .fixedSize()
             .help(title)
             .accessibilityLabel(title)
-            .accessibilityHint(l10n.s.updateBannerAction)
+            .accessibilityHint(actionTitle)
         case let .downloading(progress):
             progressIndicator(title: l10n.s.updateDownloading, fraction: progress)
         case .installing:

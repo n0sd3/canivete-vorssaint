@@ -178,8 +178,15 @@ final class UpdateService: ObservableObject {
                     if !manual, versionClean != self.notifiedVersion {
                         self.notifiedVersion = versionClean
                         let s = L10n.shared.s
+                        #if CANIVETE
+                        Notifier.post(title: ForkText.pick("Vorssaint atualizado", "Vorssaint was updated"),
+                                      body: ForkText.pick("Versão \(versionClean). Hora de atualizar o Canivete.",
+                                                          "Version \(versionClean). Time to update Canivete."))
+                        _ = s
+                        #else
                         Notifier.post(title: s.updateNotifyTitle,
                                       body: "\(s.updateAvailablePrefix) \(versionClean)")
+                        #endif
                     }
                 } else {
                     self.availableNotes = nil

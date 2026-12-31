@@ -2646,7 +2646,7 @@ struct UpdateBanner: View {
                         .font(.system(size: 16))
                         .foregroundStyle(.white)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(l10n.s.updateBannerTitle)
+                        Text(AppInfo.name == "Canivete" ? ForkText.pick("Vorssaint atualizado", "Vorssaint was updated") : l10n.s.updateBannerTitle)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                         // The title above already says an update is waiting,
@@ -2657,7 +2657,7 @@ struct UpdateBanner: View {
                             .foregroundStyle(.white.opacity(0.85))
                     }
                     Spacer()
-                    Text(l10n.s.updateBannerAction)
+                    Text(AppInfo.name == "Canivete" ? ForkText.pick("Ver", "View") : l10n.s.updateBannerAction)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(tintColor)
                         .padding(.horizontal, 10)

@@ -10,7 +10,8 @@ Base: [vorssaint/vorssaint-utils](https://github.com/vorssaint/vorssaint-utils),
   organização, entrada DDC, perfil de cor, predefinições, telas virtuais,
   Night Shift e True Tone.
 - **Mouse Delux M900 PRO 8K** (Ajustes > Geral): bateria na barra de menus,
-  DPI, botões, scripts, macros, luz e perfis.
+  DPI, botões, scripts, macros, luz e perfis. A bateria fica junto do ícone
+  do app ou em um ícone separado, à sua escolha.
 
 ## Receber atualizações
 No GitHub do projeto original, use *Watch > Custom > Releases* para ser avisado.

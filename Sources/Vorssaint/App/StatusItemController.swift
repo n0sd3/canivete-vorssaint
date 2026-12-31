@@ -226,6 +226,13 @@ final class StatusItemController {
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
 
+        MainActor.assumeIsolated {
+            DeluxMouseService.shared.$status
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.refresh() }
+                .store(in: &cancellables)
+        }
+
         L10n.shared.$language
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
@@ -582,6 +589,11 @@ final class StatusItemController {
             title.append(NSAttributedString(string: countdown))
             includesCountdown = true
         }
+        let mouse = MainActor.assumeIsolated { DeluxMouseService.shared.menuBarTitle }
+        if let mouse {
+            if title.length > 0 { title.append(NSAttributedString(string: "  ")) }
+            title.append(mouse)
+        }
         var metricHitRuns: [CombinedMetricHitRun] = []
         if separateMetrics {
             refreshMetricStatusItems(metrics: metrics, snapshot: snapshot, strings: strings)
@@ -592,7 +604,7 @@ final class StatusItemController {
                 let combined = Self.combinedMetricTitle(for: metrics,
                                                         snapshot: snapshot,
                                                         strings: strings,
-                                                        allowStacked: !includesCountdown,
+                                                        allowStacked: !includesCountdown && mouse == nil,
                                                         linePrefix: " ")
                 if combined.title.length > 0 {
                     if title.length > 0 { title.append(NSAttributedString(string: "  ")) }

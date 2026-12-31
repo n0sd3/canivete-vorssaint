@@ -1832,6 +1832,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             menu.addItem(durationsItem)
         }
 
+        MainActor.assumeIsolated { DeluxMouseService.shared.addItems(to: menu) }
+
         if AppFeature.cleaningMode.isAvailable {
             let cleaningItem = NSMenuItem(title: strings.cleaningMenuItem,
                                           action: #selector(menuCleaningMode), keyEquivalent: "")
@@ -2816,6 +2818,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// is a no-op, so confirming is safe.
     func showUpdatePreview() {
         guard case let .available(version) = UpdateService.shared.state else { return }
+        #if CANIVETE
+        // The fork only tells: bringing a release in is done on its repository.
+        closePopover()
+        MainActor.assumeIsolated {
+            NSApp.activate(ignoringOtherApps: true)
+            let notice = NSAlert()
+            notice.messageText = ForkText.pick("O Vorssaint lançou a versão \(version)", "Vorssaint released version \(version)")
+            notice.informativeText = ForkText.pick(
+                "O Canivete está na base \(AppInfo.version). Para atualizar, reaplique o fork com Tools/fork-update.sh.",
+                "Canivete is based on \(AppInfo.version). To update, replay the fork with Tools/fork-update.sh.")
+            notice.addButton(withTitle: "OK")
+            notice.addButton(withTitle: ForkText.pick("Ver novidades", "See what's new"))
+            if notice.runModal() == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(AppInfo.repositoryURL.appendingPathComponent("releases"))
+            }
+        }
+        return
+        #else
         if let window = updatePreviewWindow {
             closePopover()
             NSApp.activate(ignoringOtherApps: true)
@@ -2862,6 +2882,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             guard let self, let window, window === self.updatePreviewWindow else { return }
             self.centerIntroWindow(window)
         }
+        #endif
     }
 
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {

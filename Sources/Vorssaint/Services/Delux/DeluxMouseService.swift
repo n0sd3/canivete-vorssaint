@@ -35,8 +35,9 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
     private var device: DeviceHandle?
     private struct DeviceHandle { let device: DeluxDevice; let generation: Int }
     private var generation = 0
-    private var item: NSStatusItem?
     private var timer: Timer?
+    /// The mouse's own menu bar item, only when the user asked for one.
+    private var item: NSStatusItem?
     private var again = false
     private var lastPercent: Int?
     private var hotKeys: [Int: EventHotKeyRef] = [:]
@@ -62,6 +63,38 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
 
     func sync() {
         if UserDefaults.standard.bool(forKey: DefaultsKey.deluxMouseEnabled) { start() } else { stop() }
+        syncItem()
+        // The app's own icon redraws from the published status.
+        status = status
+    }
+
+    private var separateIcon: Bool { UserDefaults.standard.bool(forKey: DefaultsKey.deluxMouseSeparateIcon) }
+
+    private func syncItem() {
+        if device != nil, separateIcon {
+            if item == nil {
+                item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                item?.autosaveName = "delux-mouse"
+                let menu = NSMenu()
+                menu.delegate = self
+                item?.menu = menu
+            }
+            updateItem()
+        } else if let item {
+            NSStatusBar.system.removeStatusItem(item)
+            self.item = nil
+        }
+    }
+
+    private func updateItem() {
+        item?.button?.image = Self.mouseGlyph.image
+        item?.button?.imagePosition = .imageLeading
+        item?.button?.title = " " + batteryText
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        addEntries(to: menu)
     }
 
     private func start() {
@@ -76,12 +109,6 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
                 if service.device?.generation == current { service.received(status) }
             }
         }, generation: current)
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item?.autosaveName = "delux-mouse"
-        let menu = NSMenu()
-        menu.delegate = self
-        item?.menu = menu
-        updateTitle()
         registerHotKeys()
         // Edits made while the mouse slept are sent once it wakes.
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
@@ -94,8 +121,6 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
         timer = nil
         device?.device.stop()
         device = nil
-        if let item { NSStatusBar.system.removeStatusItem(item) }
-        item = nil
         unregisterHotKeys()
         stopScripts()
         status = DeluxStatus()
@@ -211,7 +236,7 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
                 let service = DeluxMouseService.shared
                 guard service.device?.generation == current else { return }
                 service.status = baseline
-                service.updateTitle()
+                service.updateItem()
                 service.finishedReset(result, current)
             }
         }
@@ -266,11 +291,11 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
     private func received(_ new: DeluxStatus) {
         let old = status
         status = new
+        updateItem()
         if new.connection != old.connection || new.percent != old.percent {
             Logger(subsystem: Bundle.main.bundleIdentifier ?? "canivete", category: "delux")
                 .log("mouse \(String(describing: new.connection), privacy: .public) battery \(new.percent ?? -1) wired \(new.wired)")
         }
-        updateTitle()
         // What the mouse changed by itself (DPI button and so on) is mirrored
         // into the profile, and counts as already applied.
         var p = profile
@@ -324,25 +349,42 @@ final class DeluxMouseService: NSObject, ObservableObject, NSMenuDelegate {
         }
     }
 
-    private func updateTitle() {
-        item?.button?.image = NSImage(systemSymbolName: "computermouse", accessibilityDescription: "Mouse")
-        item?.button?.imagePosition = .imageLeading
-        item?.button?.title = " " + batteryText
+    private static let mouseGlyph: NSTextAttachment = {
+        let attachment = NSTextAttachment()
+        attachment.image = NSImage(systemSymbolName: "computermouse", accessibilityDescription: "Mouse")
+        return attachment
+    }()
+
+    /// Shown beside the app's own menu bar glyph; nil while there is no mouse.
+    var menuBarTitle: NSAttributedString? {
+        guard device != nil, !separateIcon, status.connection != .absent else { return nil }
+        let title = NSMutableAttributedString(attachment: Self.mouseGlyph)
+        title.append(NSAttributedString(string: " " + batteryText))
+        return title
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
+    /// The mouse's part of the app icon's right-click menu.
+    func addItems(to menu: NSMenu) {
+        guard device != nil else { return }
+        let mouse = NSMenuItem(title: "Mouse Delux", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        addEntries(to: submenu)
+        mouse.submenu = submenu
+        menu.addItem(mouse)
+    }
+
+    private func addEntries(to submenu: NSMenu) {
         for p in store.profiles {
             let entry = NSMenuItem(title: p.name, action: #selector(pickProfile(_:)), keyEquivalent: "")
             entry.target = self
             entry.state = p.name == store.active ? .on : .off
-            menu.addItem(entry)
+            submenu.addItem(entry)
         }
-        menu.addItem(.separator())
+        submenu.addItem(.separator())
         let open = NSMenuItem(title: ForkText.pick("Ajustes do mouse…", "Mouse settings…"),
                               action: #selector(openSettings), keyEquivalent: "")
         open.target = self
-        menu.addItem(open)
+        submenu.addItem(open)
     }
 
     @objc private func pickProfile(_ sender: NSMenuItem) { select(sender.title) }

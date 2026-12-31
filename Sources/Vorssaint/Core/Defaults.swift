@@ -782,6 +782,7 @@ enum DefaultsKey {
     static let screenshotBackdropOnCapture = "screenshotBackdropOnCapture"
     static let dictationEnabled = "dictationEnabled"
     static let deluxMouseEnabled = "deluxMouseEnabled"
+    static let deluxMouseSeparateIcon = "deluxMouseSeparateIcon"
     static let screenBlackoutEnabled = "screenBlackoutEnabled"
     static let monitorPresets = "monitorPresets"
     static let dictationShortcut = "dictationShortcut"
@@ -2072,6 +2073,7 @@ enum Defaults {
         DefaultsKey.screenshotBackdropOnCapture: false,
         DefaultsKey.dictationEnabled: false,
         DefaultsKey.deluxMouseEnabled: false,
+        DefaultsKey.deluxMouseSeparateIcon: false,
         DefaultsKey.screenBlackoutEnabled: true,
         DefaultsKey.monitorPresets: Data(),
         DefaultsKey.dictationShortcut: "",

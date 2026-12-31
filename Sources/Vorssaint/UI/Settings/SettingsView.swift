@@ -649,6 +649,7 @@ struct UpdatesView: View {
                 SettingsCaptionText(l10n.s.includeBetaUpdatesCaption)
             }
 
+            #if !CANIVETE
             VStack(alignment: .leading, spacing: 4) {
                 let whatsNew = FeatureStrings.whatsNew(l10n.language)
                 Toggle(whatsNew.showPreviewToggle, isOn: $showReleaseNotesFirst)
@@ -656,6 +657,7 @@ struct UpdatesView: View {
                     SettingsCaptionText(whatsNew.showPreviewCaption)
                 }
             }
+            #endif
 
             Toggle(l10n.s.releaseNotesOnUpdateToggle, isOn: $showWhatsNewAfter)
 
@@ -668,7 +670,7 @@ struct UpdatesView: View {
                 .disabled(isBusy)
 
                 if case .available = updates.state {
-                    Button(l10n.s.updateInstallButton) {
+                    Button(AppInfo.name == "Canivete" ? ForkText.pick("Detalhes", "Details") : l10n.s.updateInstallButton) {
                         appDelegate()?.showUpdatePreview()
                     }
                     .buttonStyle(.borderedProminent)
@@ -693,7 +695,7 @@ struct UpdatesView: View {
         case .upToDate:
             label(l10n.s.updateUpToDate, system: "checkmark.circle.fill", tint: .green)
         case let .available(version):
-            label("\(l10n.s.updateAvailablePrefix) \(version)", system: "arrow.down.circle.fill", tint: .accentColor)
+            label(AppInfo.name == "Canivete" ? ForkText.pick("Vorssaint versão \(version) disponível", "Vorssaint version \(version) available") : "\(l10n.s.updateAvailablePrefix) \(version)", system: "arrow.down.circle.fill", tint: .accentColor)
         case let .downloading(progress):
             if let progress {
                 label("\(l10n.s.updateDownloading) \(Int(progress * 100))%",

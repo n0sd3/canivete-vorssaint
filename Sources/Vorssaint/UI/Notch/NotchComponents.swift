@@ -221,7 +221,11 @@ struct NotchIslandContextMenu: View {
         // An offer the row has no room for still reaches the island.
         if updateOffered {
             Button(action: service.showUpdate) {
+                #if CANIVETE
+                Label(ForkText.pick("Ver novidades", "See what’s new"), systemImage: "arrow.down.circle")
+                #else
                 Label(l10n.s.updateBannerAction, systemImage: "arrow.down.circle")
+                #endif
             }
         }
         Divider()

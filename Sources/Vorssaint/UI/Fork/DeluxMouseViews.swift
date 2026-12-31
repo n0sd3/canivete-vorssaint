@@ -8,13 +8,21 @@ import SwiftUI
 
 struct DeluxMouseCard: View {
     @AppStorage(DefaultsKey.deluxMouseEnabled) private var enabled = false
+    @AppStorage(DefaultsKey.deluxMouseSeparateIcon) private var separateIcon = false
 
     var body: some View {
         SettingsCard {
             Text("Mouse Delux M900 PRO").font(.headline)
             Toggle(T("Controlar o mouse e mostrar a bateria", "Control the mouse and show its battery"), isOn: $enabled)
                 .onChange(of: enabled) { _, _ in DeluxMouseService.shared.sync() }
-            if enabled { Button(T("Ajustes do mouse…", "Mouse settings…")) { DeluxMouseWindow.show() } }
+            if enabled {
+                Picker(T("Bateria na barra de menus", "Battery in the menu bar"), selection: $separateIcon) {
+                    Text(T("Junto do ícone do app", "With the app's icon")).tag(false)
+                    Text(T("Em um ícone separado", "In its own icon")).tag(true)
+                }
+                .onChange(of: separateIcon) { _, _ in DeluxMouseService.shared.sync() }
+                Button(T("Ajustes do mouse…", "Mouse settings…")) { DeluxMouseWindow.show() }
+            }
         }
     }
 }
