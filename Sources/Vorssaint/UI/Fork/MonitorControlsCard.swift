@@ -13,19 +13,31 @@ struct MonitorControlsCard: View {
     @State private var nightShift = false
     @State private var trueTone = false
     @State private var failure = false
+    @State private var mirroring = false
 
     var body: some View {
         SettingsCard {
             Text(ForkText.pick("Controles de monitor", "Monitor controls")).font(.headline)
             Toggle(ForkText.pick("Tela preta abaixo do brilho mínimo", "Black screen below minimum brightness"),
                    isOn: $blackout)
-                .onChange(of: blackout) { _, on in if !on { ScreenBlackout.shared.restoreAll() } }
-            Text(ForkText.pick("No mínimo, toque mais uma vez para baixar. Aumentar o brilho ou Esc traz a imagem de volta. Usa as teclas ou atalhos de brilho do Vorssaint.",
-                               "At the minimum, press down once more. Raising brightness or Esc brings the picture back. Works with Vorssaint's brightness keys or shortcuts."))
+                .onChange(of: blackout) { _, on in
+                    if !on { ScreenBlackout.shared.restoreAll() }
+                    BrightnessService.shared.syncWithPreferences()
+                }
+            Text(ForkText.pick("No mínimo, toque mais uma vez para baixar. Aumentar o brilho ou Esc traz a imagem de volta. Precisa do controle de brilho ligado e, para as teclas, da permissão de Acessibilidade.",
+                               "At the minimum, press down once more. Raising brightness or Esc brings the picture back. Needs brightness control on and, for the keys, the Accessibility permission."))
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(screens) { screen in
                 Divider()
                 ScreenRow(screen: screen, others: screens.filter { $0.id != screen.id }, confirm: confirmed)
+            }
+            if mirroring {
+                Button(ForkText.pick("Parar espelhamento", "Stop mirroring")) {
+                    for id in MonitorControl.mirrored() {
+                        if !MonitorControl.mirror(id, of: kCGNullDirectDisplay) { failure = true }
+                    }
+                    reload()
+                }
             }
             Divider()
             if MonitorControl.nightShift != nil {
@@ -92,6 +104,7 @@ struct MonitorControlsCard: View {
 
     private func reload() {
         screens = MonitorControl.screens()
+        mirroring = !MonitorControl.mirrored().isEmpty
         nightShift = MonitorControl.nightShift ?? false
         trueTone = MonitorControl.trueTone ?? false
     }
@@ -176,7 +189,7 @@ private struct ScreenRow: View {
             let before = MonitorControl.screens().map { ($0.id, CGDisplayBounds($0.id).origin) }
             confirm(apply, {
                 _ = MonitorControl.mirror(id, of: kCGNullDirectDisplay)
-                for (display, origin) in before { _ = MonitorControl.move(display, to: origin) }
+                MonitorControl.arrange(before)
             })
         }
         return Menu(ForkText.pick("Organizar", "Arrange")) {

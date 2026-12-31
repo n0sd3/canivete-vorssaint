@@ -14,5 +14,8 @@ enum ScreenBlackoutTests {
         suite.expect(act(true, false, 0, false) == .pass, "raising never goes black")
         suite.expect(act(false, true, 0, true) == .swallow, "lowering while black does nothing")
         suite.expect(act(true, true, 0, true) == .restore, "raising brings the picture back")
+        suite.expect(!ScreenBlackoutRule.showsPicture([0, 0][...], [0, 0][...], [0, 0][...]),
+                     "a table dimmed to nothing is not saved as a picture")
+        suite.expect(ScreenBlackoutRule.showsPicture([0, 0][...], [0, 0.5][...], [0, 0][...]), "one lit channel is a picture")
     }
 }

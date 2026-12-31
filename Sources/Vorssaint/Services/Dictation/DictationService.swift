@@ -22,7 +22,6 @@ final class DictationService: ObservableObject {
     @Published private(set) var shortcutRefused = false
 
     private let hotkey = QuickToolHotkey(id: 90)
-    private let cancelKey = QuickToolHotkey(id: 91)
     private var pressedAt = Date.distantPast
     private var stopWhenReady = false
     private var targetPID: pid_t?
@@ -38,7 +37,6 @@ final class DictationService: ObservableObject {
     func sync() {
         hotkey.onPress = { [weak self] in MainActor.assumeIsolated { self?.pressed() } }
         observeOnce()
-        cancelKey.onPress = { [weak self] in MainActor.assumeIsolated { self?.cancel() } }
         var enabled = false
         if #available(macOS 26.0, *) { enabled = defaults.bool(forKey: DefaultsKey.dictationEnabled) }
         let shortcut = GlobalShortcut(storageValue: defaults.string(forKey: DefaultsKey.dictationShortcut) ?? "")
@@ -50,6 +48,7 @@ final class DictationService: ObservableObject {
 
     private var releaseHandler: EventHandlerRef?
     private var captureObserver: NSObjectProtocol?
+    private var engineObserver: NSObjectProtocol?
 
     /// The shared quick-tool hotkeys only report presses; releases are heard here.
     private func observeOnce() {
@@ -57,6 +56,16 @@ final class DictationService: ObservableObject {
             captureObserver = NotificationCenter.default.addObserver(
                 forName: Notification.Name("VorssaintShortcutCaptureEnded"), object: nil, queue: .main
             ) { _ in MainActor.assumeIsolated { DictationService.shared.sync() } }
+            // Leaving must not strand the microphone on or the Mac muted.
+            let leave: @Sendable (Notification) -> Void = { _ in
+                MainActor.assumeIsolated { DictationService.shared.cancel() }
+            }
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                   object: nil, queue: nil, using: leave)
+            for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+                NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil,
+                                                                  queue: .main, using: leave)
+            }
         }
         guard releaseHandler == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
@@ -103,16 +112,20 @@ final class DictationService: ObservableObject {
         liveText = ""
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         showPanel()
-        cancelKey.sync(enabled: true,
-                       shortcut: GlobalShortcut(keyCode: Int64(kVK_Escape), modifiers: []),
-                       storageKey: "dictationCancel")
+        ForkEscapeKey.hold("dictation") { [weak self] in MainActor.assumeIsolated { self?.cancel() } }
         Task {
+            var created: DictationTranscription?
             do {
-                guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+                // Cancelled meanwhile: whatever runs now is someone else's.
+                guard session == current else { return }
+                guard allowed else {
                     return fail("Permita o microfone em Ajustes do Sistema.", "Allow the microphone in System Settings.")
                 }
                 let locale = Locale(identifier: defaults.string(forKey: DefaultsKey.dictationLocale) ?? "pt_BR")
-                guard await DictationTranscription.isInstalled(locale) else {
+                let installed = await DictationTranscription.isInstalled(locale)
+                guard session == current else { return }
+                guard installed else {
                     return fail("Baixe o modelo do idioma nos Ajustes.", "Download the language model in Settings.")
                 }
                 let rules = defaults.string(forKey: DefaultsKey.dictationWords) ?? ""
@@ -122,12 +135,14 @@ final class DictationService: ObservableObject {
                         if DictationService.shared.session == current { DictationService.shared.liveText = text }
                     }
                 }
+                created = work
                 guard session == current, phase == .starting else { return await work.cancel() }
                 try startAudio(feeding: work)
                 transcription = work
                 phase = .recording
                 if stopWhenReady { stop() }
             } catch {
+                await created?.cancel()
                 guard session == current else { return }
                 fail("Não foi possível iniciar o ditado.", "Dictation could not start.")
             }
@@ -146,18 +161,34 @@ final class DictationService: ObservableObject {
                                  &id, UInt32(MemoryLayout<AudioDeviceID>.size))
         }
         let format = node.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
+        // A tap whose rate differs from the hardware's raises an exception
+        // Swift cannot catch.
+        guard format.sampleRate > 0, format.channelCount > 0,
+              format.sampleRate == node.inputFormat(forBus: 0).sampleRate else {
             throw DictationTranscription.Failure.noAudioFormat
         }
-        node.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in work.append(buffer) }
+        // Runs on the audio thread, so it must not belong to the main actor.
+        node.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable buffer, _ in work.append(buffer) }
         engine.prepare()
         try engine.start()
         self.engine = engine
+        // An unplugged or switched microphone stops the engine: finish with
+        // what was heard instead of seeming to listen.
+        engineObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let service = DictationService.shared
+                if service.engine?.isRunning == false { service.stop() }
+            }
+        }
         playSound("Tink")
         if defaults.bool(forKey: DefaultsKey.dictationMute) { muteOutput() }
     }
 
     private func stopAudio() {
+        if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
+        engineObserver = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
@@ -204,7 +235,7 @@ final class DictationService: ObservableObject {
     private func reset() {
         phase = .idle
         transcription = nil
-        cancelKey.unregister()
+        ForkEscapeKey.release("dictation")
         panel?.orderOut(nil)
     }
 
@@ -218,16 +249,28 @@ final class DictationService: ObservableObject {
         DictationHistory.add(text)
         let final = defaults.bool(forKey: DefaultsKey.dictationTrailingSpace) ? text + " " : text
         // Never type into a password field, or into an app other than the
-        // one that was in front when the person started talking.
-        let samePlace = NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
-        guard samePlace, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return copy(final) }
+        // one that was in front when the person started talking. Checked again
+        // at each key, because the paste waits for held modifiers first.
+        let target = targetPID
+        let samePlace = {
+            target != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == target
+                && !IsSecureEventInputEnabled()
+        }
+        guard samePlace(), AXIsProcessTrusted() else { return copy(final) }
         let submit = defaults.bool(forKey: DefaultsKey.dictationSubmit)
-        let sent = TransientPaste.shared.paste(final, didPostShortcut: {
+        let sent = TransientPaste.shared.paste(final, prepareShortcut: { [weak self] in
+            if samePlace() { return true }
+            // The new copy also keeps the previous clipboard from replacing it.
+            MainActor.assumeIsolated { self?.copy(final) }
+            return false
+        }, didPostShortcut: {
             guard submit else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                guard samePlace() else { return }
                 for down in [true, false] {
-                    CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: down)?
-                        .post(tap: .cghidEventTap)
+                    let key = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: down)
+                    key?.flags = []
+                    key?.post(tap: .cghidEventTap)
                 }
             }
         }, didFail: { [weak self] in MainActor.assumeIsolated { self?.copy(final) } })

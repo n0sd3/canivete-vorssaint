@@ -67,7 +67,12 @@ final class DictationTranscription: @unchecked Sendable {
             }
             return settled
         }
-        try await analyzer.start(inputSequence: stream)
+        do {
+            try await analyzer.start(inputSequence: stream)
+        } catch {
+            await cancel()
+            throw error
+        }
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
@@ -95,6 +100,15 @@ final class DictationTranscription: @unchecked Sendable {
     }
 
     func finish() async throws -> String {
+        // Finalizing never returns when no audio was sent at all, which a key
+        // released right at the start can cause; a moment of silence avoids it.
+        if let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600) {
+            silence.frameLength = 1600
+            for channel in UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList) {
+                if let data = channel.mData { memset(data, 0, Int(channel.mDataByteSize)) }
+            }
+            input.yield(AnalyzerInput(buffer: silence))
+        }
         input.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         return try await results.value

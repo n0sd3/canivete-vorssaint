@@ -424,11 +424,11 @@ final class BrightnessService: ObservableObject {
     private init() {
         SessionActivity.shared.onChange { [weak self] _ in self?.syncKeyTap() }
         displayBrightnessDecreaseHotkey.onPress = { [weak self] in
-            guard let self, !self.blackoutConsumes(increase: false, isRepeat: false) else { return }
+            guard let self, !self.blackoutConsumesShortcut(increase: false) else { return }
             self.stepDisplayBrightness(delta: -BrightnessSupport.brightnessKeyStep)
         }
         displayBrightnessIncreaseHotkey.onPress = { [weak self] in
-            guard let self, !self.blackoutConsumes(increase: true, isRepeat: false) else { return }
+            guard let self, !self.blackoutConsumesShortcut(increase: true) else { return }
             self.stepDisplayBrightness(delta: BrightnessSupport.brightnessKeyStep)
         }
         keyboardBrightnessDecreaseHotkey.onPress = { [weak self] in
@@ -656,29 +656,46 @@ final class BrightnessService: ObservableObject {
     private func blackoutTakes(type: CGEventType, event: CGEvent) -> Bool {
         guard type.rawValue == CleaningSystemKeyEvent.systemDefinedEventTypeRawValue, running,
               !tapsAreSuspended(), let nsEvent = NSEvent(cgEvent: event),
+              // Quarter steps this app posts are not presses of their own.
+              event.getIntegerValueField(.eventSourceUserData) != BrightnessSupport.systemQuarterStepMarker,
               let press = BrightnessSupport.brightnessKeyEvent(subtype: Int(nsEvent.subtype.rawValue),
                                                                data1: nsEvent.data1) else { return false }
         let increases = press.delta > 0
         guard press.isKeyDown else { return blackoutSwallowed.remove(increases) != nil }
-        guard blackoutConsumes(increase: increases, isRepeat: press.isRepeat) else { return false }
+        if press.isRepeat, blackoutSwallowed.contains(increases) { return true }
+        blackoutSwallowed.remove(increases)
+        // With these the key is another command: mirroring, settings.
+        let flags = event.flags
+        if !flags.isDisjoint(with: [.maskCommand, .maskControl])
+            || (flags.contains(.maskAlternate) && !flags.contains(.maskShift)) { return false }
+        // The screen the press moves: under the pointer when the keys follow
+        // it, otherwise the system's own target.
+        let target = UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled)
+            ? pointerDisplayID : systemKeyTarget?.id
+        guard blackoutConsumes(increase: increases, isRepeat: press.isRepeat,
+                               display: target ?? CGMainDisplayID()) else { return false }
         blackoutSwallowed.insert(increases)
         return true
     }
 
-    /// Fork: the key's screen is the one under the pointer when the keys
-    /// follow it, otherwise the main one.
-    private func blackoutConsumes(increase: Bool, isRepeat: Bool) -> Bool {
-        var id = CGMainDisplayID()
-        if UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled) {
-            let pointer = NSEvent.mouseLocation
-            if let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }),
-               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-                id = number.uint32Value
-            }
-        }
-        guard let display = displays.first(where: { $0.id == id }) else { return false }
-        let level = display.method == .system
-            ? currentSystemBrightness(for: id, fallback: display.brightness) : display.brightness
+    private var pointerDisplayID: CGDirectDisplayID? {
+        let pointer = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }
+            .flatMap { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
+    }
+
+    /// Fork: the brightness shortcuts act on the main screen, or on the one
+    /// under the pointer.
+    private func blackoutConsumesShortcut(increase: Bool) -> Bool {
+        let follows = UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled)
+        return blackoutConsumes(increase: increase, isRepeat: false,
+                                display: (follows ? pointerDisplayID : nil) ?? CGMainDisplayID())
+    }
+
+    private func blackoutConsumes(increase: Bool, isRepeat: Bool, display id: CGDirectDisplayID) -> Bool {
+        let display = displays.first { $0.id == id && $0.method != nil }
+        let level = display?.method == .system
+            ? currentSystemBrightness(for: id, fallback: display?.brightness) : display?.brightness
         return ScreenBlackout.shared.handle(increase: increase, isRepeat: isRepeat,
                                             level: level, display: id)
     }
@@ -742,6 +759,7 @@ final class BrightnessService: ObservableObject {
         displayBrightnessShortcutRegistrationFailed = false
         guard running else { return }
         running = false
+        ScreenBlackout.shared.restoreAll()
         systemRouteRechecks = .init()
         incompleteScans = 0
         removeFunctionKeyTap()
@@ -1490,7 +1508,8 @@ final class BrightnessService: ObservableObject {
         let keyStep = self.keyStep
         let wantsFinerSteps = keyStep != .standard
         let wanted = SessionActivitySupport.tapShouldRun(
-            featureWanted: (running && (wantsKeyRouting || wantsBrightnessOSD || wantsFinerSteps))
+            featureWanted: (running && (wantsKeyRouting || wantsBrightnessOSD || wantsFinerSteps
+                || defaults.bool(forKey: DefaultsKey.screenBlackoutEnabled)))
                 || wantsKeyboardLight,
             accessibilityGranted: AXIsProcessTrusted(),
             sessionIsActive: SessionActivity.shared.isActive)
@@ -1558,6 +1577,7 @@ final class BrightnessService: ObservableObject {
         keyTap = nil
         keyOwnership = BrightnessSupport.BrightnessKeyOwnership()
         swallowedMediaKeys.removeAll()
+        blackoutSwallowed.removeAll()
     }
 
     // MARK: - Brightness keys on other keyboards
@@ -1789,6 +1809,7 @@ final class BrightnessService: ObservableObject {
     private func applyKeyStep(_ press: BrightnessSupport.BrightnessKeyEvent,
                               to displayID: CGDirectDisplayID,
                               method: BrightnessDisplay.Method) {
+        if blackoutConsumes(increase: press.delta > 0, isRepeat: press.isRepeat, display: displayID) { return }
         // The island shows the step on its own; the overlay needs its option.
         let showOSD = UserDefaults.standard.bool(forKey: DefaultsKey.brightnessOSDEnabled)
         step(displayID, method: method, delta: keyStep.limited(press.delta), showOSD: showOSD)
@@ -3100,7 +3121,10 @@ final class BrightnessService: ObservableObject {
         // not dimming is read again, so a colour profile the user changes, or
         // a warm evening tint, becomes what everything else scales from.
         if gammaBaselines[id]?.fingerprint == fingerprint, dimmedDisplays.contains(id) { return }
-        if let table = readGammaTable(id) { gammaBaselines[id] = table }
+        // Fork: an all-black table is the blackout's, never a screen's own.
+        if let table = readGammaTable(id), [table.red, table.green, table.blue].contains(where: { $0.contains { $0 > 0.001 } }) {
+            gammaBaselines[id] = table
+        }
     }
 
     private func readGammaTable(_ id: CGDirectDisplayID) -> GammaTable? {

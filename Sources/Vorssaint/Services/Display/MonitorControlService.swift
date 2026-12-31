@@ -72,13 +72,10 @@ enum MonitorControl {
 
     static func makeMain(_ id: CGDirectDisplayID) -> Bool {
         let origin = CGDisplayBounds(id).origin
-        return configure { config in
-            screens().allSatisfy {
-                let bounds = CGDisplayBounds($0.id)
-                return CGConfigureDisplayOrigin(config, $0.id, Int32(bounds.minX - origin.x),
-                                                Int32(bounds.minY - origin.y)) == .success
-            }
-        }
+        return arrange(screens().map {
+            let bounds = CGDisplayBounds($0.id)
+            return ($0.id, CGPoint(x: bounds.minX - origin.x, y: bounds.minY - origin.y))
+        })
     }
 
     static func place(_ id: CGDirectDisplayID, _ side: Side) -> Bool {
@@ -91,11 +88,26 @@ enum MonitorControl {
         case .above: origin = CGPoint(x: main.midX - own.width / 2, y: main.minY - own.height)
         case .below: origin = CGPoint(x: main.midX - own.width / 2, y: main.maxY)
         }
-        return move(id, to: origin)
+        return arrange([(id, origin)])
     }
 
-    static func move(_ id: CGDirectDisplayID, to origin: CGPoint) -> Bool {
-        configure { CGConfigureDisplayOrigin($0, id, Int32(origin.x), Int32(origin.y)) == .success }
+    /// All at once: moved one by one, screens overlap on the way and macOS
+    /// pushes the others somewhere else.
+    @discardableResult
+    static func arrange(_ origins: [(id: CGDirectDisplayID, origin: CGPoint)]) -> Bool {
+        configure { config in
+            origins.allSatisfy {
+                CGConfigureDisplayOrigin(config, $0.id, Int32($0.origin.x), Int32($0.origin.y)) == .success
+            }
+        }
+    }
+
+    /// Screens showing another one's picture. They leave `screens()`.
+    static func mirrored() -> [CGDirectDisplayID] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(32, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).filter { CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay }
     }
 
     static func mirror(_ id: CGDirectDisplayID, of source: CGDirectDisplayID) -> Bool {
@@ -214,6 +226,7 @@ final class VirtualScreens: ObservableObject {
         let id: CGDirectDisplayID
         let name: String
         let object: NSObject
+        let serial: Int
     }
 
     @Published private(set) var items: [Item] = []
@@ -227,6 +240,8 @@ final class VirtualScreens: ObservableObject {
               let modeType: AnyClass = NSClassFromString("CGVirtualDisplayMode"),
               let displayType: AnyClass = NSClassFromString("CGVirtualDisplay") else { return false }
         let name = "Vorssaint \(width)×\(height)"
+        // Two live screens must never share a serial number.
+        let serial = (1...).first { number in !items.contains { $0.serial == number } } ?? 1
         let descriptor = descriptorType.init()
         descriptor.setValue(name, forKey: "name")
         descriptor.setValue(width * 2, forKey: "maxPixelsWide")
@@ -235,11 +250,11 @@ final class VirtualScreens: ObservableObject {
                             forKey: "sizeInMillimeters")
         descriptor.setValue(0x5655, forKey: "vendorID")
         descriptor.setValue(width, forKey: "productID")
-        descriptor.setValue(items.count + 1, forKey: "serialNum")
+        descriptor.setValue(serial, forKey: "serialNum")
         descriptor.setValue(DispatchQueue.main, forKey: "queue")
 
         typealias Alloc = @convention(c) (AnyClass, Selector) -> Unmanaged<NSObject>
-        typealias InitMode = @convention(c) (Unmanaged<NSObject>, Selector, Int, Int, Double) -> Unmanaged<NSObject>?
+        typealias InitMode = @convention(c) (Unmanaged<NSObject>, Selector, UInt32, UInt32, Double) -> Unmanaged<NSObject>?
         typealias InitDisplay = @convention(c) (Unmanaged<NSObject>, Selector, NSObject) -> Unmanaged<NSObject>?
         typealias Apply = @convention(c) (NSObject, Selector, NSObject) -> Bool
         let alloc = NSSelectorFromString("alloc")
@@ -255,7 +270,7 @@ final class VirtualScreens: ObservableObject {
             unsafeBitCast(method_getImplementation(method), to: Alloc.self)(type, alloc)
         }
         guard let mode = unsafeBitCast(method_getImplementation(modeInit), to: InitMode.self)(
-                  allocate(modeType, allocMode), initMode, width, height, refresh)?.takeRetainedValue(),
+                  allocate(modeType, allocMode), initMode, UInt32(width), UInt32(height), refresh)?.takeRetainedValue(),
               let display = unsafeBitCast(method_getImplementation(displayInit), to: InitDisplay.self)(
                   allocate(displayType, allocDisplay), initDisplay, descriptor)?.takeRetainedValue()
         else { return false }
@@ -264,7 +279,7 @@ final class VirtualScreens: ObservableObject {
         settings.setValue([mode], forKey: "modes")
         guard unsafeBitCast(method_getImplementation(apply), to: Apply.self)(display, applySettings, settings),
               let id = (display.value(forKey: "displayID") as? NSNumber)?.uint32Value else { return false }
-        items.append(Item(id: id, name: name, object: display))
+        items.append(Item(id: id, name: name, object: display, serial: serial))
         return true
     }
 
@@ -309,6 +324,7 @@ struct MonitorPreset: Codable, Identifiable {
 
     @MainActor
     func apply() {
+        var origins: [(id: CGDirectDisplayID, origin: CGPoint)] = []
         for screen in MonitorControl.screens() {
             guard let entry = entries.first(where: { $0.uuid == screen.uuid }) else { continue }
             if Int(CGDisplayRotation(screen.id)) != entry.rotation {
@@ -317,10 +333,11 @@ struct MonitorPreset: Codable, Identifiable {
             if let mode = entry.mode, mode != MonitorControl.currentMode(screen.id) {
                 MonitorControl.apply(mode, to: screen.id)
             }
-            _ = MonitorControl.move(screen.id, to: CGPoint(x: entry.x, y: entry.y))
+            origins.append((screen.id, CGPoint(x: entry.x, y: entry.y)))
             if let brightness = entry.brightness {
                 BrightnessService.shared.setBrightness(brightness, for: screen.id)
             }
         }
+        MonitorControl.arrange(origins)
     }
 }

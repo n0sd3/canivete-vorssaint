@@ -33,7 +33,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
     echo "Há mudanças sem commit; faça o commit antes." >&2
     exit 1
 fi
-backup="backup/antes-de-$latest"
+backup="backup/antes-de-$latest-$(date +%Y%m%d-%H%M%S)"
 git branch "$backup"
 echo "Cópia de segurança: $backup"
 git rebase --onto "$latest" "$current" || {
