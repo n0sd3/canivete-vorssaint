@@ -32,6 +32,7 @@ struct GeneralSettings: View {
                     shortcutCard
                 }
                 DictationSettingsCard()
+                DeluxMouseCard()
                 feedbackCard
             }
             .frame(maxWidth: 760)

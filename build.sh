@@ -575,6 +575,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/QuickTools/ScreenshotRenderer.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotAutoBackdrop.swift
         Sources/Vorssaint/Services/Dictation/DictationText.swift
+        Sources/Vorssaint/Services/Delux/DeluxProtocol.swift
+        Sources/Vorssaint/Services/Delux/DeluxSession.swift
         Sources/Vorssaint/Services/Display/ScreenBlackoutRule.swift
         Sources/Vorssaint/Services/Display/ForkMonitorRules.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotImageLayerRendering.swift

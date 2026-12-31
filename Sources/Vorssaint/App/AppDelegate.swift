@@ -186,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         HotkeyManager.shared.onActivate = { KeepAwakeManager.shared.toggle() }
         HotkeyManager.shared.syncWithPreferences()
         DictationService.shared.sync()
+        DeluxMouseService.shared.sync()
         ForkMonitor.shared.start()
 
         KeepAwakeManager.shared.recoverIfNeeded {
@@ -388,6 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
         InputSourceBorrow.restore()
+        DeluxMouseService.shared.stopScripts()
         if AppFeature.notch.isAvailable { NotchService.shared.stop(restoreCapture: false) }
         // Quitting properly means the start worked, whenever it happened.
         endStartupWatch()
