@@ -57,6 +57,12 @@ enum SettingsFeatureTests {
                 battery: battery, notchedDisplay: true, plainDisplay: false,
                 keyboardLight: keyboardLight, bluetoothSleep: true, brightnessOSD: true))
         }
+        let deluxDestination = FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse)
+        let deluxResults = SettingsSearchSupport.groupedMatchingItems(
+            query: "Delux", items: SettingsDirectory.searchItems(.enUS, language: .enUS, state: state()),
+            isAvailable: { _ in false }).flatMap(\.suggestions)
+        suite.expect(deluxResults.contains { SettingsSearchSupport.route(for: $0, isAvailable: { _ in false }).destination == deluxDestination },
+                     "Delux search opens its settings with other mouse tools unavailable")
         let dockOff = state()
         defaults.set(true, forKey: DefaultsKey.dockPreviewEnabled)
         let dockOn = state()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Delux mouse's card in General and its own settings window.
+// The Delux mouse's page in Settings.
 
 import AppKit
 import SwiftUI
@@ -21,28 +21,53 @@ struct DeluxMouseCard: View {
                     Text(T("Em um ícone separado", "In its own icon")).tag(true)
                 }
                 .onChange(of: separateIcon) { _, _ in DeluxMouseService.shared.sync() }
-                Button(T("Ajustes do mouse…", "Mouse settings…")) { DeluxMouseWindow.show() }
             }
+        }
+    }
+}
+
+/// The mouse's page in Settings: the card that turns it on, then its profile.
+struct DeluxMouseSettings: View {
+    @AppStorage(DefaultsKey.deluxMouseEnabled) private var enabled = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                DeluxMouseCard()
+                    .settingsSectionAnchor(.deluxMouse, cornerRadius: 16)
+                if enabled { DeluxMouseView() }
+            }
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            .padding(22)
         }
     }
 }
 
 @MainActor
 enum DeluxMouseWindow {
-    private static var window: NSWindow?
-
+    /// Opens the app's Settings on the mouse's page.
     static func show() {
-        if window == nil {
-            let new = NSWindow(contentViewController: NSHostingController(rootView: DeluxMouseView()))
-            new.title = "Delux M900 PRO"
-            new.styleMask = [.titled, .closable, .resizable]
-            new.isReleasedWhenClosed = false
-            new.setContentSize(NSSize(width: 620, height: 600))
-            new.center()
-            window = new
+        SettingsRouter.shared.request(FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse))
+        (NSApp.delegate as? AppDelegate)?.openSettingsWindow()
+    }
+}
+
+/// A titled group of a tab. A grouped Form cannot sit inside the page's scroll.
+private struct DeluxBlock<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        .padding(.bottom, 8)
     }
 }
 
@@ -199,6 +224,7 @@ private final class DeluxRecorder: ObservableObject {
 struct DeluxMouseView: View {
     @ObservedObject private var service = DeluxMouseService.shared
     @StateObject private var recorder = DeluxRecorder()
+    @ObservedObject private var settingsWindow = SettingsWindowVisibility.shared
     @State private var tab = 0
     @State private var newName = ""
     @State private var confirmingReset = false
@@ -212,7 +238,7 @@ struct DeluxMouseView: View {
                                T("Energia", "Power")].enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
             }
             .pickerStyle(.segmented).labelsHidden()
-            Form {
+            SettingsCard {
                 switch tab {
                 case 0: sensor
                 case 1: buttons
@@ -222,11 +248,11 @@ struct DeluxMouseView: View {
                 default: power
                 }
             }
-            .formStyle(.grouped)
         }
-        .padding()
-        .frame(minWidth: 580, minHeight: 480)
         .onDisappear { recorder.stop() }
+        .onChange(of: settingsWindow.isVisible) { _, visible in
+            if !visible { recorder.stop() }
+        }
         .onChange(of: tab) { _, _ in recorder.stop() }
         .onChange(of: service.store.active) { _, _ in recorder.stop(); scriptText = [:] }
     }
@@ -274,7 +300,7 @@ struct DeluxMouseView: View {
     }
 
     @ViewBuilder private var sensor: some View {
-        Section(T("Estágios de DPI", "DPI stages")) {
+        DeluxBlock(T("Estágios de DPI", "DPI stages")) {
             ForEach(0..<8, id: \.self) { i in
                 HStack {
                     Toggle("\(i + 1)", isOn: Binding(get: { service.profile.stages[i].enabled }, set: { on in
@@ -298,7 +324,7 @@ struct DeluxMouseView: View {
                 }
             }
         }
-        Section("Sensor") {
+        DeluxBlock("Sensor") {
             Picker("Polling rate", selection: edit(\.polling)) {
                 ForEach(DeluxProfile.pollingRates, id: \.self) { Text("\($0) Hz").tag($0) }
             }
@@ -327,7 +353,7 @@ struct DeluxMouseView: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Section(T("Função de cada botão (gravada no mouse)", "Button functions (stored in the mouse)")) {
+        DeluxBlock(T("Função de cada botão (gravada no mouse)", "Button functions (stored in the mouse)")) {
             ForEach([1, 2, 3, 6, 7, 16, 17], id: \.self) { slot in
                 let current = service.profile.buttons[slot]
                 if service.profile.scripts.contains(where: { $0.slot == slot }) {
@@ -366,7 +392,7 @@ struct DeluxMouseView: View {
         let saved = service.profile.scripts.first { $0.slot == slot }
         let typed = Binding(get: { scriptText[slot] ?? (saved?.label ?? "", saved?.command ?? "") },
                             set: { scriptText[slot] = $0 })
-        return Section(slotName(slot)) {
+        return DeluxBlock(slotName(slot)) {
             TextField(T("Nome", "Name"), text: typed.label)
             TextField(T("Comando (ex.: open -a Calculator)", "Command (e.g. open -a Calculator)"), text: typed.command)
             HStack {
@@ -382,7 +408,7 @@ struct DeluxMouseView: View {
     }
 
     private var recentRuns: some View {
-        Section(T("Últimas execuções", "Recent runs")) {
+        DeluxBlock(T("Últimas execuções", "Recent runs")) {
             if service.runs.isEmpty { Text(T("Nenhuma ainda.", "None yet.")) }
             ForEach(service.runs.prefix(8)) { run in
                 VStack(alignment: .leading) {
@@ -400,7 +426,7 @@ struct DeluxMouseView: View {
         Text(T("A macro fica gravada no mouse e funciona sem o app. Até 46 ações.",
                "A macro is stored in the mouse and works without the app. Up to 46 actions.")).font(.caption)
         ForEach(DeluxProfile.assignableSlots, id: \.self) { slot in
-            Section(slotName(slot)) { macro(slot) }
+            DeluxBlock(slotName(slot)) { macro(slot) }
         }
     }
 

@@ -579,7 +579,7 @@ struct SettingsView: View {
         switch router.page {
         case .general:
             if let anchor = router.destination.sectionAnchor,
-               [.panelConfiguration, .mixer, .soundOutputSwitcher,
+               [.panelConfiguration, .dictation, .mixer, .soundOutputSwitcher,
                 .audioPriority, .musicBlocking].contains(anchor),
                sidebarItems.contains(where: { $0.destination == router.destination }) {
                 GeneralToolSettings(anchor: anchor)
@@ -594,7 +594,12 @@ struct SettingsView: View {
         case .commandBar: CommandBarSettings()
         case .energy: EnergySettings(focus: router.destination.sectionAnchor)
         case .monitor: MonitorSettings()
-        case .mouse: MouseSettings()
+        case .mouse:
+            if router.destination.sectionAnchor == .deluxMouse {
+                DeluxMouseSettings()
+            } else {
+                MouseSettings()
+            }
         case .switcher: SwitcherSettings()
         case .dock: DockSettings()
         case .keyDebounce: KeyboardDebounceSettings()

@@ -4,12 +4,12 @@ Base: [vorssaint/vorssaint-utils](https://github.com/vorssaint/vorssaint-utils),
 
 ## Melhorias
 - **Aplicar o fundo ao capturar** (Ajustes > Captura de tela).
-- **Ditado** com o SpeechAnalyzer da Apple (Ajustes > Geral, macOS 26+).
+- **Ditado** com o SpeechAnalyzer da Apple (Ajustes > Ditado, no grupo Som, macOS 26+).
 - **Tela preta** com um toque abaixo do brilho mínimo; aumentar ou Esc restaura.
 - **Controles de monitor** (Ajustes, junto do brilho): resolução, rotação,
   organização, entrada DDC, perfil de cor, predefinições, telas virtuais,
   Night Shift e True Tone.
-- **Mouse Delux M900 PRO 8K** (Ajustes > Geral): bateria na barra de menus,
+- **Mouse Delux M900 PRO 8K** (Ajustes > Mouse Delux): bateria na barra de menus,
   DPI, botões, scripts, macros, luz e perfis. A bateria fica junto do ícone
   do app ou em um ícone separado, à sua escolha.
 

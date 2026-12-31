@@ -17,6 +17,8 @@ enum SettingsPage: Hashable {
 /// be added but never renamed.
 enum SettingsSectionAnchor: String, CaseIterable, Hashable {
     case panelConfiguration
+    case dictation
+    case deluxMouse
     case mixer
     case audioPriority
     case musicBlocking
@@ -66,12 +68,12 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
 
     var page: SettingsPage {
         switch self {
-        case .panelConfiguration, .mixer, .audioPriority, .musicBlocking,
+        case .panelConfiguration, .dictation, .mixer, .audioPriority, .musicBlocking,
              .soundOutputSwitcher:
             return .general
         case .keepAwake, .brightness, .extraBrightness, .bluetoothSleep: return .energy
         case .scrollDirection, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
-             .middleClick, .mouseClickDebounce:
+             .middleClick, .mouseClickDebounce, .deluxMouse:
             return .mouse
         case .switcher: return .switcher
         case .dock, .dockClick, .spacesOrder: return .dock
@@ -243,7 +245,10 @@ final class SettingsRouter: ObservableObject {
         // entry. General and Energy show one tool per anchor, so switching
         // tools there is a visit of its own.
         if samePage && !isTraversingHistory && !replacingVisit
-            && Self.anchorSelectsTool(on: destination.page)
+            && (Self.anchorSelectsTool(on: destination.page)
+                || (destination.page == .mouse
+                    && (destination.sectionAnchor == .deluxMouse
+                        || history[historyIndex].destination.sectionAnchor == .deluxMouse)))
             && history[historyIndex].destination != destination {
             history.removeSubrange((historyIndex + 1)..<history.count)
             history.append(entry)
@@ -497,6 +502,7 @@ enum FeatureVisibilitySupport {
 
     static func isPageVisible(_ page: SettingsPage,
                               isAvailable: (AppFeature) -> Bool) -> Bool {
+        if page == .mouse { return true } // The independent Delux page is always available.
         let gate = features(for: page)
         return gate.isEmpty || gate.contains(where: isAvailable)
     }

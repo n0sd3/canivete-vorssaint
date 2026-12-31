@@ -117,6 +117,20 @@ enum SettingsDirectory {
                                 .general, sectionAnchor: .panelConfiguration),
                             title: s.menuBarSection, icon: "menubar.rectangle"), at: 1)
                     }
+                    // Fork: its own tools, each under the group it belongs to.
+                    if pageItem.page == .general, #available(macOS 26.0, *) {
+                        rows.append(SettingsSidebarItem(
+                            id: .setting(.dictation),
+                            destination: FeatureSettingsDestination(.general, sectionAnchor: .dictation),
+                            title: language.rawValue.hasPrefix("pt") ? "Ditado" : "Dictation", icon: "waveform"))
+                    }
+                    if pageItem.page == .mouse {
+                        rows.removeAll { $0.id == .page(.mouse) }
+                        rows.append(SettingsSidebarItem(
+                            id: .setting(.deluxMouse),
+                            destination: FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse),
+                            title: "Mouse Delux", icon: "computermouse"))
+                    }
                     if pageItem.page == .shortcuts, isAvailable(.brightness),
                        BrightnessService.keyboardLightIsSupported {
                         let destination = FeatureSettingsDestination(
@@ -211,6 +225,17 @@ enum SettingsDirectory {
             title: s.menuBarSection, icon: "menubar.rectangle",
             keywords: [s.showMenuBarIcon, FeatureStrings.generalSettings(language).menuBarIconTitle,
                        FeatureStrings.generalSettings(language).iconMissingTitle, "SF Symbols"]))
+        if #available(macOS 26.0, *) {
+            items.append(SettingsSearchItem(
+                id: .setting(.dictation),
+                destination: FeatureSettingsDestination(.general, sectionAnchor: .dictation),
+                title: language.rawValue.hasPrefix("pt") ? "Ditado" : "Dictation", icon: "waveform",
+                keywords: ["SpeechAnalyzer", "transcrição", "transcription", "voz", "voice"]))
+        }
+        items.append(SettingsSearchItem(
+            id: .setting(.deluxMouse),
+            destination: FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse),
+            title: "Mouse Delux", icon: "computermouse", keywords: ["M900", "DPI", "macro", "bateria", "battery"]))
         items.append(SettingsSearchSupport.scrollingScreenshotItem(language: language))
         items.append(SettingsSearchSupport.qrScanItem(s))
         let alerts = FeatureStrings.monitorAlerts(language)

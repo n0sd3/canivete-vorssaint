@@ -31,8 +31,6 @@ struct GeneralSettings: View {
                 if AppFeature.keepAwake.isAvailable {
                     shortcutCard
                 }
-                DictationSettingsCard()
-                DeluxMouseCard()
                 feedbackCard
             }
             .frame(maxWidth: 760)

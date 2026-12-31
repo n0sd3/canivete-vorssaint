@@ -2378,8 +2378,8 @@ enum FeatureCatalogTests {
                "mouse acceleration alone keeps the mouse page")
         suite.expect(pageVisible(.mouse, available: [.mouseClickDebounce]),
                "mouse click debounce alone keeps its Settings page reachable")
-        suite.expect(!pageVisible(.mouse, available: []),
-               "the mouse page hides only with all eight mouse features off")
+        suite.expect(pageVisible(.mouse, available: []),
+               "the independent Delux mouse page remains visible without other mouse features")
         suite.expect(!pageVisible(.energy, available: allFeatures.subtracting([.keepAwake, .brightness,
                                                                          .extraBrightness,
                                                                          .bluetoothSleep])),
@@ -2419,8 +2419,10 @@ enum FeatureCatalogTests {
         suite.expect(Set(AppFeature.allCases.compactMap(\.settingsDestination.sectionAnchor))
                 == Set(SettingsSectionAnchor.allCases).subtracting([
                     .panelConfiguration, .keyboardBrightnessShortcuts, .monitorAlerts, .screenshotScrolling,
-                    .screenQR,
+                    .screenQR, .dictation, .deluxMouse,
                 ])
+                && SettingsSectionAnchor.dictation.page == .general
+                && SettingsSectionAnchor.deluxMouse.page == .mouse
                 && SettingsSectionAnchor.panelConfiguration.page == .general
                 && SettingsSectionAnchor.keyboardBrightnessShortcuts.page == .shortcuts
                 && SettingsSectionAnchor.screenshotScrolling.page == .screenshot
@@ -2629,6 +2631,18 @@ enum FeatureCatalogTests {
         generalToolRouter.goBack()
         suite.expect(generalToolRouter.destination == FeatureSettingsDestination(.energy, sectionAnchor: .keepAwake),
                "Settings Back returns to the previous Energy tool, and a fallback replaces the visit")
+
+        let mouseToolRouter = SettingsRouter()
+        let deluxDestination = FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse)
+        let scrollDestination = FeatureSettingsDestination(.mouse, sectionAnchor: .scrollZoom)
+        mouseToolRouter.request(scrollDestination)
+        mouseToolRouter.request(deluxDestination)
+        mouseToolRouter.goBack()
+        suite.expect(mouseToolRouter.destination == scrollDestination,
+               "Settings Back returns from Delux to the previous mouse tool")
+        mouseToolRouter.goForward()
+        suite.expect(mouseToolRouter.destination == deluxDestination,
+               "Settings Forward returns to Delux")
 
         let hiddenHistoryRouter = SettingsRouter()
         hiddenHistoryRouter.page = .mouse
