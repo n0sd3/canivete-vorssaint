@@ -41,7 +41,7 @@ enum MonitorControl {
 
     // MARK: - Resolution
 
-    private static func rawModes(_ id: CGDirectDisplayID) -> [CGDisplayMode] {
+    static func rawModes(_ id: CGDirectDisplayID) -> [CGDisplayMode] {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         return (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? [])
             .filter { $0.isUsableForDesktopGUI() }
@@ -61,13 +61,21 @@ enum MonitorControl {
     }
 
     static func currentMode(_ id: CGDirectDisplayID) -> Mode? {
-        CGDisplayCopyDisplayMode(id).map(describe)
+        guard let raw = CGDisplayCopyDisplayMode(id) else { return nil }
+        var mode = describe(raw)
+        // Without its number a hidden mode could not be put back later.
+        if !rawModes(id).contains(where: { describe($0) == mode }) { mode.hidden = raw.ioDisplayModeID }
+        return mode
     }
 
     @discardableResult
     static func apply(_ mode: Mode, to id: CGDirectDisplayID) -> Bool {
-        if let hidden = mode.hidden { return applyHidden(hidden, to: id) }
-        guard let raw = rawModes(id).first(where: { describe($0) == mode }) else { return false }
+        var plain = mode
+        plain.hidden = nil
+        guard let raw = rawModes(id).first(where: { describe($0) == plain }) else {
+            guard let number = hiddenNumber(for: mode, on: id) else { return false }
+            return applyHidden(number, to: id)
+        }
         return configure { CGConfigureDisplayWithDisplayMode($0, id, raw, nil) == .success }
     }
 
@@ -335,7 +343,7 @@ struct MonitorPreset: Codable, Identifiable {
             if Int(CGDisplayRotation(screen.id)) != entry.rotation {
                 _ = MonitorControl.rotate(screen.id, degrees: entry.rotation)
             }
-            if let mode = entry.mode, mode != MonitorControl.currentMode(screen.id) {
+            if let mode = entry.mode, mode.key != MonitorControl.currentMode(screen.id)?.key {
                 MonitorControl.apply(mode, to: screen.id)
             }
             origins.append((screen.id, CGPoint(x: entry.x, y: entry.y)))

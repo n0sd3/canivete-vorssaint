@@ -4279,4 +4279,22 @@ extension BrightnessService {
             return route.method == .software || route.extendedDimming
         }
     }
+
+    /// Fork: brightness took over a screen whose picture was adjusted, so the
+    /// curve it read as the screen's own was the adjusted one.
+    func forkReplaceGammaBaseline(_ id: CGDirectDisplayID, red: [CGGammaValue], green: [CGGammaValue],
+                                  blue: [CGGammaValue], fingerprint: String) {
+        workQueue.async { [weak self] in
+            guard let self, fingerprint == Self.displayFingerprint(id) else { return }
+            if self.gammaBaselines[id]?.fingerprint == fingerprint {
+                self.gammaBaselines[id] = GammaTable(red: red, green: green, blue: blue,
+                                                     count: UInt32(red.count), fingerprint: fingerprint)
+            }
+            if self.dimmedDisplays.contains(id), let level = self.stateLock.withLock({ self.lastApplied[id] }) {
+                self.applySoftwareDim(id, value: level)
+            } else {
+                CGSetDisplayTransferByTable(id, UInt32(red.count), red, green, blue)
+            }
+        }
+    }
 }

@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import Combine
+import IOKit.graphics
 
 /// Fork addition: hidden HiDPI modes, HDR, output colour format and picture
 /// adjustment. The private interfaces were learnt from Crisp (MIT, Copyright
@@ -20,36 +22,53 @@ extension MonitorControl {
         return unsafeBitCast(pointer, to: T.self)
     }
 
-    /// Usable 2x modes of the panel's own shape that `known` does not already list.
-    static func hiddenModes(_ id: CGDirectDisplayID, known: [Mode]) -> [Mode] {
+    /// Every mode the window server knows, with its number and flags.
+    private static func records(_ id: CGDirectDisplayID) -> [(mode: Mode, flags: UInt32)] {
         guard let count: CountFn = skyLight("CGSGetNumberOfDisplayModes"),
-              let describe: DescribeFn = skyLight("CGSGetDisplayModeDescriptionOfLength"),
-              let widest = known.max(by: { $0.pixelWidth < $1.pixelWidth }) else { return [] }
-        let shape = Double(widest.width) / Double(widest.height)
+              let describe: DescribeFn = skyLight("CGSGetDisplayModeDescriptionOfLength") else { return [] }
         var total: Int32 = 0
         guard count(id, &total) == 0, total > 0 else { return [] }
-        var seen = Set(known.map(\.key))
-        var found: [Mode] = []
         // The record is 212 bytes: number, flags, width and height as UInt32 at
         // 0, the refresh as UInt16 at 190 and the backing scale as Float at 208.
         var record = [UInt8](repeating: 0, count: 212)
-        for index in 0..<total {
+        return (0..<total).compactMap { index in
             record.withUnsafeMutableBytes { buffer in
-                guard describe(id, index, buffer.baseAddress!, 212) == 0 else { return }
-                let number = buffer.load(fromByteOffset: 0, as: Int32.self)
-                let flags = buffer.load(fromByteOffset: 4, as: UInt32.self)
+                guard describe(id, index, buffer.baseAddress!, 212) == 0 else { return nil }
                 let width = Int(buffer.load(fromByteOffset: 8, as: UInt32.self))
                 let height = Int(buffer.load(fromByteOffset: 12, as: UInt32.self))
-                let refresh = Double(buffer.load(fromByteOffset: 190, as: UInt16.self))
                 let scale = buffer.load(fromByteOffset: 208, as: Float.self)
-                guard flags & 0x4000_0000 == 0, scale >= 1.5, scale <= 4, width > 0, height > 0,
-                      abs(Double(width) / Double(height) - shape) / shape < 0.02 else { return }
-                let mode = Mode(width: width, height: height, pixelWidth: Int((Float(width) * scale).rounded()),
-                                refresh: refresh, hidden: number)
-                if seen.insert(mode.key).inserted { found.append(mode) }
+                // Also turns away garbage, should the layout ever change.
+                guard (1...32_768).contains(width), (1...32_768).contains(height),
+                      scale >= 1, scale <= 4 else { return nil }
+                return (Mode(width: width, height: height, pixelWidth: Int((Float(width) * scale).rounded()),
+                             refresh: Double(buffer.load(fromByteOffset: 190, as: UInt16.self)),
+                             hidden: buffer.load(fromByteOffset: 0, as: Int32.self)),
+                        buffer.load(fromByteOffset: 4, as: UInt32.self))
             }
         }
-        return found
+    }
+
+    /// Usable 2x modes of the panel's own shape that `known` does not already list.
+    static func hiddenModes(_ id: CGDirectDisplayID, known: [Mode]) -> [Mode] {
+        // A TV can list 4096 pixels beside its own 3840, so ask for the native one.
+        let native = rawModes(id).first { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }
+        guard let widest = known.max(by: { $0.pixelWidth < $1.pixelWidth }) else { return [] }
+        let shape = native.map { Double($0.width) / Double($0.height) }
+            ?? Double(widest.width) / Double(widest.height)
+        var seen = Set(known.map(\.key))
+        return records(id).filter { mode, flags in
+            flags & 0x4000_0000 == 0 && Double(mode.pixelWidth) >= Double(mode.width) * 1.5
+                && abs(Double(mode.width) / Double(mode.height) - shape) / shape < 0.02
+                && seen.insert(mode.key).inserted
+        }.map(\.mode)
+    }
+
+    /// The number of this mode today: macOS may renumber its list after a
+    /// reconnection, so a saved number only counts while it still means the same.
+    static func hiddenNumber(for mode: Mode, on id: CGDirectDisplayID) -> Int32? {
+        let same = records(id).filter { $0.mode.key == mode.key }
+        return (same.first { $0.mode.hidden == mode.hidden }
+            ?? same.first { $0.flags & 0x4000_0000 == 0 })?.mode.hidden
     }
 
     static func applyHidden(_ number: Int32, to id: CGDirectDisplayID) -> Bool {
@@ -68,7 +87,8 @@ extension MonitorControl {
     private static let displayManager: NSObject? = {
         guard dlopen("/System/Library/PrivateFrameworks/MonitorPanel.framework/MonitorPanel", RTLD_LAZY) != nil,
               let type = NSClassFromString("MPDisplayMgr") as? NSObject.Type else { return nil }
-        return type.init()
+        // Building it leaves tens of megabytes of autoreleased strings.
+        return autoreleasepool { type.init() }
     }()
 
     private static func panelDisplay(_ id: CGDirectDisplayID) -> NSObject? {
@@ -144,6 +164,14 @@ extension MonitorControl {
         return formats.isEmpty ? nil : (currentID, formats)
     }
 
+    /// The mode list can be rebuilt after a change, so the way back is looked
+    /// up again by what it is.
+    static func restoreColorFormat(_ format: ColorFormat, for id: CGDirectDisplayID) {
+        let now = colorFormats(id)
+        if let now, now.all.first(where: { $0.id == now.current })?.title == format.title { return }
+        _ = setColorFormat(now?.all.first { $0.title == format.title } ?? format)
+    }
+
     static func setColorFormat(_ format: ColorFormat) -> Bool {
         let selector = NSSelectorFromString("setCurrentMode:")
         guard format.display.responds(to: selector),
@@ -184,24 +212,105 @@ struct PictureAdjustment: Equatable {
         return (curve(1), curve(1 - 0.18 * warm), curve(1 - 0.45 * warm))
     }
 
-    static var active: [CGDirectDisplayID: PictureAdjustment] = [:]
-
     /// Main thread only.
-    func apply(to id: CGDirectDisplayID) {
+    func apply(to id: CGDirectDisplayID) { PictureAdjuster.shared.apply(self, to: id) }
+}
+
+/// Draws the adjustments over each screen's own table, which is kept so that
+/// undoing one touches neither the calibration nor any other screen.
+final class PictureAdjuster {
+    static let shared = PictureAdjuster()
+
+    private typealias Table = (red: [CGGammaValue], green: [CGGammaValue], blue: [CGGammaValue])
+    private struct Entry {
+        var adjustment: PictureAdjustment
+        let base: Table
+        /// Read back after writing, to tell our table from one macOS reset.
+        var shown: Table
+        let fingerprint: String
+    }
+
+    private var entries: [CGDirectDisplayID: Entry] = [:]
+    private var displays: AnyCancellable?
+
+    func adjustment(for id: CGDirectDisplayID) -> PictureAdjustment {
+        guard let entry = entries[id], entry.fingerprint == Self.fingerprint(id) else { return PictureAdjustment() }
+        return entry.adjustment
+    }
+
+    func apply(_ adjustment: PictureAdjustment, to id: CGDirectDisplayID) {
+        guard !BrightnessService.shared.forkDimsWithGamma(id),
+              !adjustment.isNeutral || entries[id] != nil else { return }
         ScreenBlackout.shared.restoreAll()
-        if isNeutral {
-            guard Self.active.removeValue(forKey: id) != nil else { return }
-            CGDisplayRestoreColorSyncSettings()
-            // That reset every screen, so the others get theirs again.
-            for (other, adjustment) in Self.active { adjustment.write(to: other) }
-        } else {
-            Self.active[id] = self
-            write(to: id)
+        let fingerprint = Self.fingerprint(id)
+        guard let live = Self.read(id) else { return }
+        // After a wake, a mode or a profile change the table is the screen's
+        // own again, and becomes what the adjustment is drawn over.
+        var base = live
+        if let entry = entries[id], entry.fingerprint == fingerprint, Self.same(live, entry.shown) {
+            base = entry.base
+        }
+        if adjustment.isNeutral {
+            Self.write(base, to: id)
+            entries[id] = nil
+            if entries.isEmpty { displays = nil }
+            return
+        }
+        let curves = adjustment.tables(count: base.red.count)
+        let drawn = (red: Self.compose(curves.red, over: base.red),
+                     green: Self.compose(curves.green, over: base.green),
+                     blue: Self.compose(curves.blue, over: base.blue))
+        guard Self.write(drawn, to: id) else { return }
+        entries[id] = Entry(adjustment: adjustment, base: base, shown: Self.read(id) ?? drawn,
+                            fingerprint: fingerprint)
+        if displays == nil {
+            displays = BrightnessService.shared.$displays.sink { [weak self] _ in self?.yieldToBrightness() }
         }
     }
 
-    private func write(to id: CGDirectDisplayID) {
-        let table = tables()
-        CGSetDisplayTransferByTable(id, UInt32(table.red.count), table.red, table.green, table.blue)
+    /// A screen that brightness starts dimming with gamma leaves here, with
+    /// its own table handed over as the one to dim from.
+    private func yieldToBrightness() {
+        for (id, entry) in entries where BrightnessService.shared.forkDimsWithGamma(id) {
+            ScreenBlackout.shared.restoreAll()
+            entries[id] = nil
+            BrightnessService.shared.forkReplaceGammaBaseline(
+                id, red: entry.base.red, green: entry.base.green, blue: entry.base.blue,
+                fingerprint: entry.fingerprint)
+        }
+    }
+
+    private static func compose(_ curve: [CGGammaValue], over base: [CGGammaValue]) -> [CGGammaValue] {
+        curve.map { value in
+            let position = value * Float(base.count - 1)
+            let low = min(max(Int(position), 0), base.count - 1), high = min(low + 1, base.count - 1)
+            return base[low] + (base[high] - base[low]) * (position - Float(low))
+        }
+    }
+
+    private static func same(_ one: Table, _ other: Table) -> Bool {
+        func close(_ a: [CGGammaValue], _ b: [CGGammaValue]) -> Bool {
+            a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) <= 1.0 / 1023 }
+        }
+        return close(one.red, other.red) && close(one.green, other.green) && close(one.blue, other.blue)
+    }
+
+    private static func fingerprint(_ id: CGDirectDisplayID) -> String {
+        "\(CGDisplayVendorNumber(id)):\(CGDisplayModelNumber(id)):\(CGDisplaySerialNumber(id))"
+    }
+
+    private static func read(_ id: CGDirectDisplayID) -> Table? {
+        let capacity = CGDisplayGammaTableCapacity(id)
+        var red = [CGGammaValue](repeating: 0, count: Int(capacity))
+        var green = red, blue = red
+        var count: UInt32 = 0
+        guard capacity > 1, CGGetDisplayTransferByTable(id, capacity, &red, &green, &blue, &count) == .success,
+              count > 1 else { return nil }
+        return (Array(red.prefix(Int(count))), Array(green.prefix(Int(count))), Array(blue.prefix(Int(count))))
+    }
+
+    @discardableResult
+    private static func write(_ table: Table, to id: CGDirectDisplayID) -> Bool {
+        CGSetDisplayTransferByTable(id, UInt32(table.red.count), table.red, table.green, table.blue) == .success
     }
 }

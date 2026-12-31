@@ -139,8 +139,8 @@ private struct ScreenRow: View {
         let id = screen.id
         let current = MonitorControl.currentMode(id)
         var modes = MonitorControl.modes(id)
-        // A hidden mode reads back without its number; show it all the same.
-        let selected = modes.first { $0.key == current?.key }
+        // A hidden mode may read back with a finer refresh; match its number.
+        let selected = modes.first { $0 == current } ?? modes.first { $0.hidden != nil && $0.hidden == current?.hidden }
         if selected == nil, let current { modes.insert(current, at: 0) }
         return VStack(alignment: .leading, spacing: 8) {
             Text(screen.name).font(.subheadline.bold())

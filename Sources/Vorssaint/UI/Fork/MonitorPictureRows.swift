@@ -11,7 +11,7 @@ struct MonitorPictureRows: View {
     init(id: CGDirectDisplayID, confirm: @escaping (() -> Bool, @escaping () -> Void) -> Void) {
         self.id = id
         self.confirm = confirm
-        _adjustment = State(initialValue: PictureAdjustment.active[id] ?? PictureAdjustment())
+        _adjustment = State(initialValue: PictureAdjuster.shared.adjustment(for: id))
     }
 
     var body: some View {
@@ -25,9 +25,11 @@ struct MonitorPictureRows: View {
                  + (formats.all.first { $0.id == formats.current }?.title ?? "?")) {
                 ForEach(formats.all) { format in
                     Button(format.title) {
+                        guard format.id != formats.current else { return }
+                        // Nothing to go back to means nothing to risk.
                         let before = formats.all.first { $0.id == formats.current }
-                        confirm({ MonitorControl.setColorFormat(format) },
-                                { if let before { _ = MonitorControl.setColorFormat(before) } })
+                        confirm({ before != nil && MonitorControl.setColorFormat(format) },
+                                { if let before { MonitorControl.restoreColorFormat(before, for: id) } })
                     }
                 }
             }
