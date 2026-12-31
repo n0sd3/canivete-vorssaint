@@ -418,15 +418,18 @@ final class BrightnessService: ObservableObject {
     /// The topology a queued or running rebuild already covers. Opening the
     /// panel must not put the same slow monitor probe behind itself again.
     private var rebuildingTopology: BrightnessSupport.DisplayTopology?
+    private var blackoutSwallowed: Set<Bool> = []
     private var incompleteScans = 0
 
     private init() {
         SessionActivity.shared.onChange { [weak self] _ in self?.syncKeyTap() }
         displayBrightnessDecreaseHotkey.onPress = { [weak self] in
-            self?.stepDisplayBrightness(delta: -BrightnessSupport.brightnessKeyStep)
+            guard let self, !self.blackoutConsumes(increase: false, isRepeat: false) else { return }
+            self.stepDisplayBrightness(delta: -BrightnessSupport.brightnessKeyStep)
         }
         displayBrightnessIncreaseHotkey.onPress = { [weak self] in
-            self?.stepDisplayBrightness(delta: BrightnessSupport.brightnessKeyStep)
+            guard let self, !self.blackoutConsumes(increase: true, isRepeat: false) else { return }
+            self.stepDisplayBrightness(delta: BrightnessSupport.brightnessKeyStep)
         }
         keyboardBrightnessDecreaseHotkey.onPress = { [weak self] in
             self?.stepKeyboardLight(direction: -1)
@@ -647,6 +650,37 @@ final class BrightnessService: ObservableObject {
               let method = displays.first(where: { $0.id == id })?.method else { return }
         step(id, method: method, delta: keyStep.limited(delta),
              showOSD: UserDefaults.standard.bool(forKey: DefaultsKey.brightnessOSDEnabled))
+    }
+
+    /// Fork: both halves of a key press the blackout used must disappear.
+    private func blackoutTakes(type: CGEventType, event: CGEvent) -> Bool {
+        guard type.rawValue == CleaningSystemKeyEvent.systemDefinedEventTypeRawValue, running,
+              !tapsAreSuspended(), let nsEvent = NSEvent(cgEvent: event),
+              let press = BrightnessSupport.brightnessKeyEvent(subtype: Int(nsEvent.subtype.rawValue),
+                                                               data1: nsEvent.data1) else { return false }
+        let increases = press.delta > 0
+        guard press.isKeyDown else { return blackoutSwallowed.remove(increases) != nil }
+        guard blackoutConsumes(increase: increases, isRepeat: press.isRepeat) else { return false }
+        blackoutSwallowed.insert(increases)
+        return true
+    }
+
+    /// Fork: the key's screen is the one under the pointer when the keys
+    /// follow it, otherwise the main one.
+    private func blackoutConsumes(increase: Bool, isRepeat: Bool) -> Bool {
+        var id = CGMainDisplayID()
+        if UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled) {
+            let pointer = NSEvent.mouseLocation
+            if let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }),
+               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                id = number.uint32Value
+            }
+        }
+        guard let display = displays.first(where: { $0.id == id }) else { return false }
+        let level = display.method == .system
+            ? currentSystemBrightness(for: id, fallback: display.brightness) : display.brightness
+        return ScreenBlackout.shared.handle(increase: increase, isRepeat: isRepeat,
+                                            level: level, display: id)
     }
 
     /// Read at each press, like the other key options.
@@ -1499,6 +1533,7 @@ final class BrightnessService: ObservableObject {
         let callback: MainHandledTap.Callback = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let service = Unmanaged<BrightnessService>.fromOpaque(userInfo).takeUnretainedValue()
+            if service.blackoutTakes(type: type, event: event) { return nil }
             return service.handleKeyEvent(type: type, event: event)
         }
         guard let tap = MainHandledTap.create(tap: .cgSessionEventTap,
@@ -4191,4 +4226,22 @@ private enum DisplayConfigurationBridge {
               let pointer = dlsym(coreGraphicsHandle, "CGSConfigureDisplayEnabled") else { return nil }
         return unsafeBitCast(pointer, to: ConfigureEnabledFn.self)
     }()
+}
+
+extension BrightnessService {
+    /// Fork: one DDC command on the channel brightness already uses, for
+    /// controls such as the input selector. False when the screen has none.
+    func forkSendVCP(_ code: UInt8, value: UInt16, to id: CGDirectDisplayID,
+                     completion: @escaping (Bool) -> Void) {
+        workQueue.async { [weak self] in
+            var sent = false
+            if let self, let route = self.stateLock.withLock({ self.routes[id] }), let service = route.service {
+                let packet = BrightnessSupport.writePacket(code: code, value: value)
+                sent = self.ddcSend(to: id, service: service, chip: route.chipAddress, packet: packet) {
+                    route.fingerprint == Self.displayFingerprint(id)
+                }
+            }
+            DispatchQueue.main.async { completion(sent) }
+        }
+    }
 }

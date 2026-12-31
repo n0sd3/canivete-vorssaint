@@ -781,6 +781,8 @@ enum DefaultsKey {
     static let screenshotBackdropPresets = "screenshotBackdropPresets"
     static let screenshotBackdropOnCapture = "screenshotBackdropOnCapture"
     static let dictationEnabled = "dictationEnabled"
+    static let screenBlackoutEnabled = "screenBlackoutEnabled"
+    static let monitorPresets = "monitorPresets"
     static let dictationShortcut = "dictationShortcut"
     static let dictationLocale = "dictationLocale"
     static let dictationMicrophone = "dictationMicrophone"
@@ -2068,6 +2070,8 @@ enum Defaults {
         DefaultsKey.screenshotBackdropPresets: "[]",
         DefaultsKey.screenshotBackdropOnCapture: false,
         DefaultsKey.dictationEnabled: false,
+        DefaultsKey.screenBlackoutEnabled: true,
+        DefaultsKey.monitorPresets: Data(),
         DefaultsKey.dictationShortcut: "",
         DefaultsKey.dictationLocale: "pt_BR",
         DefaultsKey.dictationMicrophone: "",
