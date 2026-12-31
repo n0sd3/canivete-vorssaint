@@ -331,7 +331,11 @@ enum SettingsBackupSupport {
         if let xdg = environment["XDG_CONFIG_HOME"], xdg.hasPrefix("/") {
             base = URL(fileURLWithPath: xdg, isDirectory: true)
         }
+        #if CANIVETE
+        var folder = "canivete"
+        #else
         var folder = "vorssaint"
+        #endif
         if isDeveloperBuild {
             folder += "-dev"
         }

@@ -207,6 +207,12 @@ final class UpdateService: ObservableObject {
 
     func downloadAndInstall() {
         if AppInfo.isDeveloperBuild { return }  // never replace the local dev build over itself
+        #if CANIVETE
+        // The fork only announces upstream releases; installing one would put
+        // the official app over it. Tools/fork-update.sh brings them in.
+        NSWorkspace.shared.open(AppInfo.repositoryURL.appendingPathComponent("releases/latest"))
+        return
+        #else
         guard let downloadURL else { return }
         // Pre-flight BEFORE spending the download: a translocated app or one
         // running from a read-only volume (the mounted DMG) can never be
@@ -304,6 +310,7 @@ final class UpdateService: ObservableObject {
         downloadSession = session
         let task = session.dataTask(with: downloadURL)
         task.resume()
+        #endif
     }
 
     /// Hands the swap to a detached shell script: it waits for this process to

@@ -903,6 +903,7 @@ enum UninstallerSupport {
     private static func isOwnBundleID(_ id: String) -> Bool {
         let lowered = id.lowercased()
         return lowered == "com.vorssaint" || lowered.hasPrefix("com.vorssaint.")
+            || lowered.hasPrefix("io.github.n0sd3.canivete")
             || lowered.hasPrefix("vorss.")
     }
 

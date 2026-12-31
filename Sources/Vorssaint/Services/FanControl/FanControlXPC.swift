@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
-#if VORSSAINT_DEVELOPMENT
+#if VORSSAINT_DEVELOPMENT || CANIVETE
 import Security
 import CryptoKit
 #endif
@@ -12,6 +12,8 @@ enum FanControlIdentifiers {
 
     #if VORSSAINT_DEVELOPMENT
     static let appBundleID = "com.vorssaint.utils.dev"
+    #elseif CANIVETE
+    static let appBundleID = "io.github.n0sd3.canivete"
     #else
     static let appBundleID = "com.vorssaint.utils"
     #endif
@@ -20,7 +22,7 @@ enum FanControlIdentifiers {
     static let plistName = "\(helperID).plist"
 
     static var appCodeRequirement: String {
-        #if VORSSAINT_DEVELOPMENT
+        #if VORSSAINT_DEVELOPMENT || CANIVETE
         guard let hash = self.currentLeafCertificateSHA1() else {
             return "identifier \"\(appBundleID)\" and certificate leaf = H\"0000000000000000000000000000000000000000\""
         }
@@ -31,7 +33,7 @@ enum FanControlIdentifiers {
     }
 
     static var helperCodeRequirement: String {
-        #if VORSSAINT_DEVELOPMENT
+        #if VORSSAINT_DEVELOPMENT || CANIVETE
         guard let hash = self.currentLeafCertificateSHA1() else {
             return "identifier \"\(helperID)\" and certificate leaf = H\"0000000000000000000000000000000000000000\""
         }
@@ -41,7 +43,7 @@ enum FanControlIdentifiers {
         #endif
     }
 
-    #if VORSSAINT_DEVELOPMENT
+    #if VORSSAINT_DEVELOPMENT || CANIVETE
     private static func currentLeafCertificateSHA1() -> String? {
         var dynamicCode: SecCode?
         guard SecCodeCopySelf([], &dynamicCode) == errSecSuccess,

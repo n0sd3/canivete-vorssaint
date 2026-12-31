@@ -40,5 +40,5 @@ git rebase --onto "$latest" "$current" || {
     echo "Conflito: resolva, rode 'git rebase --continue' (ou 'git rebase --abort')." >&2
     exit 1
 }
-echo "Pronto. Agora: ./build.sh --test && ./build.sh --dev"
+echo "Pronto. Agora: ./build.sh --test && ./build.sh --install"
 echo "Depois:        git push --force-with-lease origin HEAD"

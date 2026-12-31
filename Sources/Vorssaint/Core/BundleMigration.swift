@@ -29,6 +29,9 @@ enum BundleMigration {
     /// name; the caller should then skip the rest of startup.
     @discardableResult
     static func run() -> Bool {
+        #if CANIVETE
+        return false  // The fork never touches an installed upstream app.
+        #endif
         let bundleURL = Bundle.main.bundleURL
         if bundleURL.lastPathComponent == oldName {
             return renameSelfAndRelaunch(from: bundleURL)

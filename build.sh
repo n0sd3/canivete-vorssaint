@@ -50,10 +50,12 @@ if (( DEV )); then
     APP_OPTIMIZATION_FLAGS=(-Onone)
     BUILD_CONFIGURATION="debug"
 else
-    APP_NAME="Vorssaint"
-    EXECUTABLE="Vorssaint"
-    APP_BUNDLE_ID="com.vorssaint.utils"
-    BUILD_VARIANT_FLAGS=()
+    # Fork: its own name, bundle id and icon, so it installs next to the
+    # official app. The name shown to people is set only here and in AppInfo.
+    APP_NAME="Canivete"
+    EXECUTABLE="Canivete"
+    APP_BUNDLE_ID="io.github.n0sd3.canivete"
+    BUILD_VARIANT_FLAGS=(-D CANIVETE)
     APP_OPTIMIZATION_FLAGS=(-O)
     BUILD_CONFIGURATION="release"
 fi
@@ -668,11 +670,27 @@ fi
 echo "▸ Compiling ($BUILD_CONFIGURATION) against $(basename "$SDK")…"
 APP_SOURCES=(Sources/Vorssaint/**/*.swift)
 if (( ! DEV )); then
+    # Upstream's translations name the upstream app. Compile renamed copies so
+    # its files stay untouched and updates keep merging.
+    BRANDED="build/branded"
+    rm -rf "$BRANDED"; mkdir -p "$BRANDED"  # survives the sweep below
+    for (( i = 1; i <= ${#APP_SOURCES}; i++ )); do
+        source_file="${APP_SOURCES[i]}"
+        case "${source_file:t}" in
+            Localization*.swift|Strings+*.swift|*Strings*.swift)
+                branded="$BRANDED/${source_file:t}"
+                [[ -e "$branded" ]] && branded="$BRANDED/$i-${source_file:t}"
+                sed '/^[[:space:]]*\/\//!s/[[:<:]]Vorssaint[[:>:]]/Canivete/g' "$source_file" > "$branded"
+                APP_SOURCES[i]="$branded" ;;
+        esac
+    done
+fi
+if (( ! DEV )); then
     # A release starts from an empty build directory, so nothing an earlier
     # build left behind (an old icon catalog, a staged bundle) can reach it.
     # Only the compiler's incremental records stay: they rebuild whatever
     # changed since, and a fresh checkout has none.
-    find build -mindepth 1 -maxdepth 1 ! -name objects -exec rm -rf {} + 2>/dev/null || true
+    find build -mindepth 1 -maxdepth 1 ! -name objects ! -name branded -exec rm -rf {} + 2>/dev/null || true
 fi
 APP_OBJECT_DIR="build/objects/$EXECUTABLE"
 mkdir -p build "$APP_OBJECT_DIR"
@@ -725,6 +743,7 @@ echo "▸ Generating app icon…"
 # whose Command Line Tools copy is missing Foundation headers MakeIcon needs.
 swift -sdk "$SDK" Tools/MakeIcon.swift build/AppIcon.iconset
 xattr -c -r build/AppIcon.iconset build/AppIcon.icns build/MenuBarIcon.png build/MenuBarIcon@2x.png build/BrandMark.png 2>/dev/null || true
+(( DEV )) || swift -sdk "$SDK" Tools/MakeForkIcon.swift build
 ACTOOL_BIN="$(xcrun --find actool 2>/dev/null || true)"
 ICON_TMP="$(mktemp -d)"
 ADAPTIVE_SKIP=""
@@ -781,6 +800,25 @@ cp CHANGELOG.md "$STAGE/Contents/Resources/CHANGELOG.md"
 for lproj in Resources/*.lproj(N); do
     cp -R "$lproj" "$STAGE/Contents/Resources/"
 done
+if (( ! DEV )); then
+    PLIST="$STAGE/Contents/Info.plist"
+    FAN_PLIST="$STAGE/Contents/Library/LaunchDaemons/$FAN_HELPER_ID.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_BUNDLE_ID" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $APP_BUNDLE_ID.finder-new-file" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 canivete-new-file" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXECUTABLE" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :Label $FAN_HELPER_ID" "$FAN_PLIST"
+    /usr/libexec/PlistBuddy -c "Set :BundleProgram Contents/Library/LaunchServices/$FAN_HELPER_ID" "$FAN_PLIST"
+    /usr/libexec/PlistBuddy -c "Delete :MachServices:com.vorssaint.utils.fan-control" "$FAN_PLIST"
+    /usr/libexec/PlistBuddy -c "Add :MachServices:$FAN_HELPER_ID bool true" "$FAN_PLIST"
+    # Permission prompts and Finder strings name the app too.
+    find "$STAGE/Contents" -name '*.strings' -o -name 'Info.plist' | while IFS= read -r file; do
+        plutil -convert xml1 "$file" 2>/dev/null || true
+        sed -i '' '/<key>/!s/[[:<:]]Vorssaint[[:>:]]/Canivete/g; s/^\(".*" = ".*\)Vorssaint/\1Canivete/g' "$file"
+    done
+fi
 if (( DEV )); then
     # A distinct identity so the Developer build installs and runs next to the
     # official app, with its own permissions, preferences and login item.
@@ -817,7 +855,7 @@ printf 'APPL????' > "$STAGE/Contents/PkgInfo"
 cp build/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
 cp Sources/RecorderGIFCodec/vendor/cgif/LICENSE "$STAGE/Contents/Resources/cgif-LICENSE.txt"
 cp build/MenuBarIcon.png build/MenuBarIcon@2x.png build/BrandMark.png "$STAGE/Contents/Resources/"
-if [[ -f build/Assets.car ]]; then
+if (( DEV )) && [[ -f build/Assets.car ]]; then
     cp build/Assets.car "$STAGE/Contents/Resources/Assets.car"
 fi
 if [[ -d Resources/Gifs ]]; then
@@ -1010,18 +1048,6 @@ fi
 if (( INSTALL )); then
     echo "▸ Installing into /Applications…"
     stop_process "$EXECUTABLE"
-    # Only an official install replaces the pre-rename official apps. The
-    # Developer variant must coexist with them just as it does with Vorssaint.
-    if (( ! DEV )); then
-        for legacy in "Vorss:Vorss" "Vorssaint Utils:VorssaintUtils"; do
-            name="${legacy%%:*}"; proc="${legacy##*:}"
-            if [[ -d "/Applications/$name.app" ]]; then
-                stop_process "$proc"
-                rm -rf "/Applications/$name.app"
-                echo "  (legacy $name.app removed)"
-            fi
-        done
-    fi
     INSTALL_DEST="/Applications/$APP_NAME.app"
     rm -rf "$INSTALL_DEST"
     ditto --noextattr --noqtn "$STAGE" "$INSTALL_DEST"

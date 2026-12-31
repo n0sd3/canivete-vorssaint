@@ -17,7 +17,7 @@ No GitHub do projeto original, use *Watch > Custom > Releases* para ser avisado.
 ./Tools/fork-update.sh          # analisa a versão nova
 ./Tools/fork-update.sh --apply  # reaplica as melhorias sobre ela
 ./build.sh --test
-./build.sh --dev
+./build.sh --install
 ```
 
 Se o `git push` recusar arquivos de `.github/workflows`, rode antes
@@ -25,3 +25,10 @@ Se o `git push` recusar arquivos de `.github/workflows`, rode antes
 
 Ainda não instale este build por cima do Vorssaint oficial: o atualizador
 interno baixaria a versão oficial sobre o fork.
+
+## Identidade
+
+O fork se instala como **Canivete** (`io.github.n0sd3.canivete`), ao lado do
+Vorssaint oficial, sem tocar nele. Ícone próprio em `Tools/MakeForkIcon.swift`.
+O atualizador do app só abre a página da versão nova; quem a traz para cá é
+`Tools/fork-update.sh`. O nome é definido em `build.sh` e `AppInfo.swift`.

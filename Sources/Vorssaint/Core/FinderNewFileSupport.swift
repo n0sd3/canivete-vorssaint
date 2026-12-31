@@ -261,6 +261,8 @@ struct FinderNewFileRequest: Codable, Equatable {
     static var scheme: String {
         #if VORSSAINT_DEVELOPMENT
         return "vorssaint-dev-new-file"
+        #elseif CANIVETE
+        return "canivete-new-file"
         #else
         return "vorssaint-new-file"
         #endif
@@ -328,6 +330,8 @@ enum FinderNewFileExchange {
     private static var menuDomain: CFString {
         #if VORSSAINT_DEVELOPMENT
         return "com.vorssaint.utils.dev.finder-new-file-menu" as CFString
+        #elseif CANIVETE
+        return "io.github.n0sd3.canivete.finder-new-file-menu" as CFString
         #else
         return "com.vorssaint.utils.finder-new-file-menu" as CFString
         #endif
