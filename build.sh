@@ -857,6 +857,7 @@ printf 'APPL????' > "$STAGE/Contents/PkgInfo"
     "$STAGE/Contents/Resources" "$TARGET"
 cp build/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
 cp Sources/RecorderGIFCodec/vendor/cgif/LICENSE "$STAGE/Contents/Resources/cgif-LICENSE.txt"
+cp ThirdParty/Crisp-LICENSE.txt ThirdParty/Crisp-ACKNOWLEDGMENTS.md "$STAGE/Contents/Resources/"
 cp build/MenuBarIcon.png build/MenuBarIcon@2x.png build/BrandMark.png "$STAGE/Contents/Resources/"
 if (( DEV )) && [[ -f build/Assets.car ]]; then
     cp build/Assets.car "$STAGE/Contents/Resources/Assets.car"
