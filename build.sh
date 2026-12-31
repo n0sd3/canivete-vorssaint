@@ -571,6 +571,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/QuickTools/ScreenshotAutoBackdrop.swift
         Sources/Vorssaint/Services/Dictation/DictationText.swift
         Sources/Vorssaint/Services/Display/ScreenBlackoutRule.swift
+        Sources/Vorssaint/Services/Display/ForkMonitorRules.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotImageLayerRendering.swift
         Sources/Vorssaint/Services/QuickTools/RecentCaptureStore.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotSharingSupport.swift
@@ -852,6 +853,8 @@ FAN_HELPER_VERSION="$(
 /usr/libexec/PlistBuddy -c "Add :VorssaintFanControlHelperVersion string '$FAN_HELPER_VERSION'" \
     "$STAGE/Contents/Info.plist"
 printf 'APPL????' > "$STAGE/Contents/PkgInfo"
+(( DEV )) || zsh Tools/appintents.sh "$EXECUTABLE" "$APP_BUNDLE_ID" "$STAGE/Contents/MacOS/$EXECUTABLE" \
+    "$STAGE/Contents/Resources" "$TARGET"
 cp build/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
 cp Sources/RecorderGIFCodec/vendor/cgif/LICENSE "$STAGE/Contents/Resources/cgif-LICENSE.txt"
 cp build/MenuBarIcon.png build/MenuBarIcon@2x.png build/BrandMark.png "$STAGE/Contents/Resources/"

@@ -48,6 +48,8 @@ struct MonitorControlsCard: View {
                 Toggle("True Tone", isOn: Binding(get: { trueTone },
                                                   set: { trueTone = $0; MonitorControl.setTrueTone($0) }))
             }
+            MonitorExtrasRows(screens: screens)
+            Divider()
             presetRows
             if virtual.available { virtualRows }
             if failure {
@@ -64,8 +66,10 @@ struct MonitorControlsCard: View {
         Text(ForkText.pick("Predefinições", "Presets"))
         ForEach(presets) { preset in
             HStack {
+                Image(systemName: preset.symbol ?? "display")
                 Text(preset.name)
                 Spacer()
+                PresetOptions(preset: preset, presets: $presets)
                 Button(ForkText.pick("Aplicar", "Apply")) {
                     let before = MonitorPreset.capture(name: "")
                     confirmed({ preset.apply(); return true }, { before.apply() })
@@ -90,14 +94,21 @@ struct MonitorControlsCard: View {
     @ViewBuilder private var virtualRows: some View {
         Menu(ForkText.pick("Criar tela virtual", "Create virtual display")) {
             ForEach([(1280, 720), (1920, 1080), (2560, 1440)], id: \.0) { width, height in
-                Button("\(width) × \(height)") { failure = !virtual.add(width: width, height: height) }
+                Menu("\(width) × \(height)") {
+                    ForEach([50.0, 60, 100, 120, 144], id: \.self) { rate in
+                        Button("\(Int(rate)) Hz") {
+                            failure = !virtual.add(width: width, height: height, refresh: rate)
+                            MonitorMemory.rememberVirtualScreens()
+                        }
+                    }
+                }
             }
         }
         ForEach(virtual.items) { item in
             HStack {
                 Text(item.name)
                 Spacer()
-                Button(ForkText.pick("Remover", "Remove")) { virtual.remove(item.id) }
+                Button(ForkText.pick("Remover", "Remove")) { virtual.remove(item.id); MonitorMemory.rememberVirtualScreens() }
             }
         }
     }
@@ -184,6 +195,7 @@ private struct ScreenRow: View {
                 }
             }
             MonitorPictureRows(id: id, confirm: confirm)
+            MonitorScalingRows(id: id, confirm: confirm)
         }
     }
 

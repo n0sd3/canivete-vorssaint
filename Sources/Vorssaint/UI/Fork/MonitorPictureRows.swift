@@ -28,7 +28,11 @@ struct MonitorPictureRows: View {
                         guard format.id != formats.current else { return }
                         // Nothing to go back to means nothing to risk.
                         let before = formats.all.first { $0.id == formats.current }
-                        confirm({ before != nil && MonitorControl.setColorFormat(format) },
+                        confirm({
+                            guard before != nil, MonitorControl.setColorFormat(format) else { return false }
+                            MonitorMemory.remember(colorFormat: format.title, for: id)
+                            return true
+                        },
                                 { if let before { MonitorControl.restoreColorFormat(before, for: id) } })
                     }
                 }
@@ -43,7 +47,10 @@ struct MonitorPictureRows: View {
                 Toggle(ForkText.pick("Inverter cores", "Invert colours"), isOn: $adjustment.inverted)
                 Button(ForkText.pick("Restaurar", "Reset")) { adjustment = PictureAdjustment() }
             }
-            .onChange(of: adjustment) { _, value in value.apply(to: id) }
+            .onChange(of: adjustment) { _, value in
+                value.apply(to: id)
+                MonitorMemory.remember(picture: value, for: id)
+            }
         }
     }
 

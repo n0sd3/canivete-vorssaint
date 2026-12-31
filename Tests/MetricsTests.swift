@@ -111,6 +111,7 @@ struct MetricsTests {
                 ScreenshotAutoBackdropTests.run(suite)
                 DictationTextTests.run(suite)
                 ScreenBlackoutTests.run(suite)
+                ForkMonitorTests.run(suite)
                 ScreenshotCanvasSupportTests.run(suite)
                 ScreenshotImageLayerTests.run(suite)
                 ScreenshotImageImportTests.run(suite)

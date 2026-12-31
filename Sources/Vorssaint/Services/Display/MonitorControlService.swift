@@ -240,6 +240,8 @@ final class VirtualScreens: ObservableObject {
         let name: String
         let object: NSObject
         let serial: Int
+        let width, height: Int
+        let refresh: Double
     }
 
     @Published private(set) var items: [Item] = []
@@ -292,7 +294,8 @@ final class VirtualScreens: ObservableObject {
         settings.setValue([mode], forKey: "modes")
         guard unsafeBitCast(method_getImplementation(apply), to: Apply.self)(display, applySettings, settings),
               let id = (display.value(forKey: "displayID") as? NSNumber)?.uint32Value else { return false }
-        items.append(Item(id: id, name: name, object: display, serial: serial))
+        items.append(Item(id: id, name: name, object: display, serial: serial,
+                          width: width, height: height, refresh: refresh))
         return true
     }
 
@@ -301,8 +304,8 @@ final class VirtualScreens: ObservableObject {
     }
 }
 
-/// A named arrangement: resolution, rotation, position and brightness of each
-/// screen, matched by the screen's own identifier.
+/// A named arrangement of every screen, matched by the screen's own
+/// identifier. Newer fields are optional so older presets still load.
 struct MonitorPreset: Codable, Identifiable {
     struct Entry: Codable {
         let uuid: String
@@ -310,11 +313,19 @@ struct MonitorPreset: Codable, Identifiable {
         let x, y: Double
         let rotation: Int
         let brightness: Double?
+        var hdr: Bool?
+        var colorFormat: String?
+        var profile: String?
+        var picture: [Double]?
     }
 
     var id = UUID()
     var name: String
     var entries: [Entry]
+    var symbol: String?
+    var shortcut: String?
+    var virtual: [[Int]]?
+    var disconnected: [String]?
 
     static func all() -> [MonitorPreset] {
         UserDefaults.standard.data(forKey: DefaultsKey.monitorPresets)
@@ -327,28 +338,67 @@ struct MonitorPreset: Codable, Identifiable {
 
     @MainActor
     static func capture(name: String) -> MonitorPreset {
-        MonitorPreset(name: name, entries: MonitorControl.screens().map { screen in
+        var preset = MonitorPreset(name: name, entries: MonitorControl.screens().map { screen in
             let origin = CGDisplayBounds(screen.id).origin
-            return Entry(uuid: screen.uuid, mode: MonitorControl.currentMode(screen.id),
-                         x: origin.x, y: origin.y, rotation: Int(CGDisplayRotation(screen.id)),
-                         brightness: BrightnessService.shared.displays.first { $0.id == screen.id }?.brightness)
+            var entry = Entry(uuid: screen.uuid, mode: MonitorControl.currentMode(screen.id),
+                              x: origin.x, y: origin.y, rotation: Int(CGDisplayRotation(screen.id)),
+                              brightness: BrightnessService.shared.displays.first { $0.id == screen.id }?.brightness)
+            entry.hdr = MonitorControl.hdr(screen.id)
+            entry.colorFormat = MonitorControl.colorFormats(screen.id)
+                .flatMap { formats in formats.all.first { $0.id == formats.current }?.title }
+            entry.profile = MonitorControl.profile(screen.id)?.path
+            let picture = PictureAdjuster.shared.adjustment(for: screen.id)
+            entry.picture = [picture.contrast, picture.gamma, picture.gain, picture.warmth,
+                             picture.inverted ? 1 : 0]
+            return entry
         })
+        preset.virtual = VirtualScreens.shared.items.map { [$0.width, $0.height, Int($0.refresh)] }
+        preset.disconnected = BrightnessService.shared.displays.filter { !$0.isActive }.compactMap(\.nameKey)
+        return preset
     }
 
     @MainActor
     func apply() {
+        let service = BrightnessService.shared
+        for size in virtual ?? [] where size.count == 3
+            && !VirtualScreens.shared.items.contains(where: { $0.width == size[0] && $0.height == size[1] }) {
+            _ = VirtualScreens.shared.add(width: size[0], height: size[1], refresh: Double(size[2]))
+        }
+        if let disconnected {
+            for display in service.displays where display.nameKey != nil && service.canToggleDisplay(display)
+                && display.isActive == disconnected.contains(display.nameKey!) {
+                service.toggleDisplay(display)
+            }
+        }
         var origins: [(id: CGDirectDisplayID, origin: CGPoint)] = []
         for screen in MonitorControl.screens() {
             guard let entry = entries.first(where: { $0.uuid == screen.uuid }) else { continue }
             if Int(CGDisplayRotation(screen.id)) != entry.rotation {
                 _ = MonitorControl.rotate(screen.id, degrees: entry.rotation)
             }
+            if let hdr = entry.hdr, MonitorControl.hdr(screen.id) != hdr {
+                _ = MonitorControl.setHDR(hdr, for: screen.id)
+            }
             if let mode = entry.mode, mode.key != MonitorControl.currentMode(screen.id)?.key {
                 MonitorControl.apply(mode, to: screen.id)
             }
+            if let title = entry.colorFormat, let formats = MonitorControl.colorFormats(screen.id),
+               let wanted = formats.all.first(where: { $0.title == title }), wanted.id != formats.current {
+                _ = MonitorControl.setColorFormat(wanted)
+                MonitorMemory.remember(colorFormat: title, for: screen.id)
+            }
+            if let path = entry.profile, path != MonitorControl.profile(screen.id)?.path {
+                _ = MonitorControl.setProfile(URL(fileURLWithPath: path), for: screen.id)
+            }
+            if let values = entry.picture, values.count == 5, !service.forkDimsWithGamma(screen.id) {
+                let picture = PictureAdjustment(contrast: values[0], gamma: values[1], gain: values[2],
+                                                warmth: values[3], inverted: values[4] == 1)
+                picture.apply(to: screen.id)
+                MonitorMemory.remember(picture: picture, for: screen.id)
+            }
             origins.append((screen.id, CGPoint(x: entry.x, y: entry.y)))
             if let brightness = entry.brightness {
-                BrightnessService.shared.setBrightness(brightness, for: screen.id)
+                service.setBrightness(brightness, for: screen.id)
             }
         }
         MonitorControl.arrange(origins)

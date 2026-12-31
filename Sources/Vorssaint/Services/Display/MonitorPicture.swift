@@ -121,6 +121,47 @@ extension MonitorControl {
         return true
     }
 
+    // MARK: - Reference presets (XDR panels) and the profile in use
+
+    struct Reference: Identifiable {
+        let id: Int
+        let name: String
+    }
+
+    static func references(_ id: CGDirectDisplayID) -> (current: Int?, all: [Reference])? {
+        guard let display = panelDisplay(id), number(display, "hasPresets")?.boolValue == true,
+              display.responds(to: NSSelectorFromString("presets")),
+              let list = display.value(forKey: "presets") as? [NSObject] else { return nil }
+        let all = list.compactMap { preset -> Reference? in
+            guard number(preset, "isValid")?.boolValue == true,
+                  preset.responds(to: NSSelectorFromString("presetName")),
+                  let name = preset.value(forKey: "presetName") as? String,
+                  let index = number(preset, "presetIndex")?.intValue else { return nil }
+            return Reference(id: index, name: name)
+        }
+        let active = display.responds(to: NSSelectorFromString("activePreset"))
+            ? display.value(forKey: "activePreset") as? NSObject : nil
+        return all.isEmpty ? nil : (active.flatMap { number($0, "presetIndex")?.intValue }, all)
+    }
+
+    static func setReference(_ index: Int, for id: CGDirectDisplayID) -> Bool {
+        let selector = NSSelectorFromString("setActivePreset:")
+        guard let display = panelDisplay(id), display.responds(to: selector),
+              let list = display.value(forKey: "presets") as? [NSObject],
+              let preset = list.first(where: { number($0, "presetIndex")?.intValue == index }) else { return false }
+        _ = display.perform(selector, with: preset)
+        return true
+    }
+
+    static func profile(_ id: CGDirectDisplayID) -> URL? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
+              let info = ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass.takeUnretainedValue(), uuid)?
+                  .takeRetainedValue() as? [String: Any],
+              let custom = info[kColorSyncCustomProfiles.takeUnretainedValue() as String] as? [String: Any]
+        else { return nil }
+        return custom.values.compactMap { $0 as? URL }.first
+    }
+
     // MARK: - Output colour format
 
     struct ColorFormat: Identifiable {
