@@ -588,6 +588,7 @@ def main():
               "    private struct Route", "    private struct PendingWrite", "    private struct ExternalService",
               "    private struct GammaTable", "    private enum DDCProbe", "    private struct AudioRoute"])
           + "final class Service: Fixture {\n"
+          + "static func speakerFingerprint(_ id: CGDirectDisplayID) -> String? { restorationDisplayFingerprint(id) }\n"
           + "".join(declaration(brightness, prefix).replace("private ", "", 1) for prefix in [
               "    private static func restorationDisplayFingerprint(",
               "    private func recordDiscoveredTopology(", "    private func retryIncompleteScan(",

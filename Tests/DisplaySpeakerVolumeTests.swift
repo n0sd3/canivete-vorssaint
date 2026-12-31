@@ -188,6 +188,7 @@ enum DisplaySpeakerVolumeTests {
             return (device, Service.shared.monitorOutputNames[device])
         }
         static func restorationDisplayFingerprint(_ id: UInt32) -> String? { Service.shared.displayFingerprint }
+        static func speakerFingerprint(_ id: UInt32) -> String? { restorationDisplayFingerprint(id) }
         static func speakerEndpointIsConnected(_ id: UInt64?) -> Bool {
             let found = Service.shared.connectedSpeakerEndpointID == id
             Service.shared.onEndpointLookup?()

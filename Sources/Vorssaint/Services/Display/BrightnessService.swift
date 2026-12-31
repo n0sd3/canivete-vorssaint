@@ -374,6 +374,21 @@ final class BrightnessService: ObservableObject {
         return fingerprint
     }
 
+    /// A missing serial is safe for audio only while this is the sole external display.
+    private static func speakerFingerprint(_ id: CGDirectDisplayID) -> String? {
+        let serial = CGDisplaySerialNumber(id)
+        guard serial == 0 || serial == UInt32.max else { return restorationDisplayFingerprint(id) }
+        let vendor = CGDisplayVendorNumber(id)
+        let model = CGDisplayModelNumber(id)
+        guard vendor != UInt32.max, vendor != 0x756E6B6E, model != UInt32.max,
+              vendor != 0 || model != 0 else { return nil }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(16, &ids, &count) == .success, count < ids.count,
+              ids.prefix(Int(count)).filter({ CGDisplayIsBuiltin($0) == 0 }) == [id] else { return nil }
+        return "\(vendor):\(model):\(serial)"
+    }
+
     private var knownTopology = Set<CGDirectDisplayID>()
     private var knownActiveTopology = Set<CGDirectDisplayID>()
     private var knownMirrorSources: [CGDirectDisplayID: CGDirectDisplayID] = [:]
@@ -2832,7 +2847,7 @@ final class BrightnessService: ObservableObject {
             guard built[candidate.index].isActive, CGDisplayIsAsleep(id) == 0,
                   let ordinal = BrightnessSupport.speakerService(for: candidate.index, scores: speakerScores),
                   let matched = services.first(where: { $0.identity.ordinal == ordinal }),
-                  let fingerprint = fingerprints[id],
+                  let fingerprint = Self.speakerFingerprint(id),
                   let path = BrightnessSupport.ddcPathKey(displayFingerprint: fingerprint,
                                                           ioDisplayLocation: matched.identity.ioDisplayLocation) else { continue }
             let speakerKey = "audio:" + path
@@ -3494,7 +3509,7 @@ final class BrightnessService: ObservableObject {
                 valid() && self.wantsMonitorVolume
                     && ProcessInfo.processInfo.systemUptime - start < 1
                     && Self.speakerEndpointIsConnected(route.registryEntryID)
-                    && Self.restorationDisplayFingerprint(id) == route.fingerprint
+                    && Self.speakerFingerprint(id) == route.fingerprint
                     && CGDisplayIsActive(id) != 0 && CGDisplayIsAsleep(id) == 0
             }
             func read(_ code: UInt8) -> BrightnessSupport.VCPReading? {
@@ -3607,7 +3622,7 @@ final class BrightnessService: ObservableObject {
                           self.speakerSliderIntents[target.path] === request ? self.audioRoutes[id] : nil
                       }), route.path == target.path,
                       confirmation.endpoint.matches(route.sliderEndpoint, confirmedOwnWrite: confirmation.wrote),
-                      Self.restorationDisplayFingerprint(id) == route.fingerprint,
+                      Self.speakerFingerprint(id) == route.fingerprint,
                       CGDisplayIsActive(id) != 0, CGDisplayIsAsleep(id) == 0 else { return }
                 if let entryID = route.sliderEndpoint.registryEntryID ?? confirmation.endpoint.registryEntryID,
                    !Self.speakerEndpointIsConnected(entryID) { return }
@@ -3699,7 +3714,7 @@ final class BrightnessService: ObservableObject {
                     && live.fingerprint == route.fingerprint && live.service === route.service
                     && live.registryEntryID == route.registryEntryID && live.chipAddress == route.chipAddress
             }
-            return connected && Self.restorationDisplayFingerprint(id) == route.fingerprint
+            return connected && Self.speakerFingerprint(id) == route.fingerprint
                 && CGDisplayIsActive(id) != 0 && CGDisplayIsAsleep(id) == 0
         }
         func current() -> Bool {
