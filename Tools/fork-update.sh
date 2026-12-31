@@ -36,7 +36,7 @@ fi
 backup="backup/antes-de-$latest-$(date +%Y%m%d-%H%M%S)"
 git branch "$backup"
 echo "Cópia de segurança: $backup"
-git rebase --onto "$latest" "$current" || {
+git rebase --onto "$latest" "$(git merge-base HEAD "$latest")" || {
     echo "Conflito: resolva, rode 'git rebase --continue' (ou 'git rebase --abort')." >&2
     exit 1
 }
