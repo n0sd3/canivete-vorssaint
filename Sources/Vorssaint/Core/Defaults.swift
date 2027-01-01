@@ -782,6 +782,11 @@ enum DefaultsKey {
     static let screenshotBackdropOnCapture = "screenshotBackdropOnCapture"
     static let dictationEnabled = "dictationEnabled"
     static let deluxMouseEnabled = "deluxMouseEnabled"
+    static let externalKeyboardEnabled = "externalKeyboardEnabled"
+    static let externalKeyboardDevice = "externalKeyboardDevice"
+    static let externalKeyboardSource = "externalKeyboardSource"
+    static let externalKeyboardReturnSource = "externalKeyboardReturnSource"
+    static let externalKeyboardPreviousSource = "externalKeyboardPreviousSource"
     static let deluxMouseSeparateIcon = "deluxMouseSeparateIcon"
     static let screenBlackoutEnabled = "screenBlackoutEnabled"
     static let monitorPresets = "monitorPresets"
@@ -2076,6 +2081,10 @@ enum Defaults {
         DefaultsKey.screenshotBackdropOnCapture: false,
         DefaultsKey.dictationEnabled: false,
         DefaultsKey.deluxMouseEnabled: false,
+        DefaultsKey.externalKeyboardEnabled: false,
+        DefaultsKey.externalKeyboardDevice: "",
+        DefaultsKey.externalKeyboardSource: "com.apple.keylayout.Brazilian-ABNT2",
+        DefaultsKey.externalKeyboardReturnSource: "",
         DefaultsKey.deluxMouseSeparateIcon: false,
         DefaultsKey.screenBlackoutEnabled: true,
         DefaultsKey.monitorPresets: Data(),

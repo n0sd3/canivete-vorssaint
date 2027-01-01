@@ -130,6 +130,11 @@ enum SettingsDirectory {
                             id: .setting(.deluxMouse),
                             destination: FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse),
                             title: "Mouse Delux", icon: "computermouse"))
+                        rows.append(SettingsSidebarItem(
+                            id: .setting(.externalKeyboard),
+                            destination: FeatureSettingsDestination(.mouse, sectionAnchor: .externalKeyboard),
+                            title: language.rawValue.hasPrefix("pt") ? "Teclado externo" : "External keyboard",
+                            icon: "keyboard"))
                     }
                     if pageItem.page == .shortcuts, isAvailable(.brightness),
                        BrightnessService.keyboardLightIsSupported {
@@ -236,6 +241,11 @@ enum SettingsDirectory {
             id: .setting(.deluxMouse),
             destination: FeatureSettingsDestination(.mouse, sectionAnchor: .deluxMouse),
             title: "Mouse Delux", icon: "computermouse", keywords: ["M900", "DPI", "macro", "bateria", "battery"]))
+        items.append(SettingsSearchItem(
+            id: .setting(.externalKeyboard),
+            destination: FeatureSettingsDestination(.mouse, sectionAnchor: .externalKeyboard),
+            title: language.rawValue.hasPrefix("pt") ? "Teclado externo" : "External keyboard", icon: "keyboard",
+            keywords: ["ABNT2", "layout", "entrada", "input source"]))
         items.append(SettingsSearchSupport.scrollingScreenshotItem(language: language))
         items.append(SettingsSearchSupport.qrScanItem(s))
         let alerts = FeatureStrings.monitorAlerts(language)

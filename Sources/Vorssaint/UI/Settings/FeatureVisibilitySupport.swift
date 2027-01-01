@@ -19,6 +19,7 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
     case panelConfiguration
     case dictation
     case deluxMouse
+    case externalKeyboard
     case mixer
     case audioPriority
     case musicBlocking
@@ -73,7 +74,7 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
             return .general
         case .keepAwake, .brightness, .extraBrightness, .bluetoothSleep: return .energy
         case .scrollDirection, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
-             .middleClick, .mouseClickDebounce, .deluxMouse:
+             .middleClick, .mouseClickDebounce, .deluxMouse, .externalKeyboard:
             return .mouse
         case .switcher: return .switcher
         case .dock, .dockClick, .spacesOrder: return .dock
@@ -247,8 +248,8 @@ final class SettingsRouter: ObservableObject {
         if samePage && !isTraversingHistory && !replacingVisit
             && (Self.anchorSelectsTool(on: destination.page)
                 || (destination.page == .mouse
-                    && (destination.sectionAnchor == .deluxMouse
-                        || history[historyIndex].destination.sectionAnchor == .deluxMouse)))
+                    && ([destination.sectionAnchor, history[historyIndex].destination.sectionAnchor]
+                        .contains { $0 == .deluxMouse || $0 == .externalKeyboard })))
             && history[historyIndex].destination != destination {
             history.removeSubrange((historyIndex + 1)..<history.count)
             history.append(entry)

@@ -59,6 +59,11 @@ private struct ScreenshotBackdropSettings: View {
                 Spacer()
                 Button(text("Escolher…", "Choose…"), action: choosePicture)
             }
+            if ScreenshotAutoBackdrop.isPictureMissing() {
+                Text(text("A imagem não foi encontrada. Escolha outra para o fundo voltar.",
+                          "The picture was not found. Choose another to bring the backdrop back."))
+                    .font(.caption).foregroundStyle(.orange)
+            }
         case .none:
             EmptyView()
         }
@@ -117,6 +122,7 @@ private struct ScreenshotBackdropSettings: View {
         panel.allowedContentTypes = [.image]
         panel.begin { result in
             guard result == .OK, let url = panel.url else { return }
+            _ = ScreenshotAutoBackdrop.keptPicture(at: url.path)
             change {
                 $0.kind = .image
                 $0.imagePath = url.path

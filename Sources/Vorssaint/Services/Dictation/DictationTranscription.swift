@@ -20,7 +20,8 @@ final class DictationTranscription: @unchecked Sendable {
         guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
         else { throw Failure.unsupportedLocale }
         return SpeechTranscriber(locale: supported, transcriptionOptions: [],
-                                 reportingOptions: [.volatileResults], attributeOptions: [])
+                                 reportingOptions: [.volatileResults, .fastResults],
+                                 attributeOptions: [])
     }
 
     /// Fetches the system's model for this language when it is not here yet.

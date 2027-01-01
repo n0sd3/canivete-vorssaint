@@ -10,6 +10,8 @@ Criei esta versão para suprir algumas necessidades pessoais que eu tinha. Como 
 
 ## O que o Canivete acrescenta
 
+O ícone e a cor de destaque do app são rosa.
+
 ### Captura de tela
 - Aplica o fundo no momento da captura, sem abrir o editor.
 - O fundo (predefinição, cor, degradê ou imagem, margem, cantos e desfoque) é escolhido nos Ajustes.
@@ -33,6 +35,9 @@ Criei esta versão para suprir algumas necessidades pessoais que eu tinha. Como 
 - Vários perfis, pelo receptor 2.4G ou pelo cabo.
 - O mouse não informa o que está gravado nele: nada é enviado até você clicar em **Enviar perfil ao mouse**.
 - Só o modelo de código `0x30`. Projeto sem vínculo com a Delux; use por sua conta e risco.
+
+### Teclado externo
+- Ao conectar um teclado, troca a entrada (por exemplo, para ABNT2) e volta à anterior ao desconectar.
 
 ## Identidade
 

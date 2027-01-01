@@ -76,7 +76,8 @@ func appIcon(_ px: Int) -> Data {
         NSGradient(starting: NSColor(red: 0.12, green: 0.13, blue: 0.15, alpha: 1),
                    ending: NSColor(red: 0.24, green: 0.26, blue: 0.30, alpha: 1))!
             .draw(in: NSBezierPath(roundedRect: tile, xRadius: size * 0.18, yRadius: size * 0.18), angle: 90)
-        centred(size, scale: 0.72, color: NSColor(red: 1, green: 0.72, blue: 0.19, alpha: 1))
+        // The pink of macOS's accent, the same the app is tinted with.
+        centred(size, scale: 0.72, color: NSColor(red: 0.969, green: 0.310, blue: 0.620, alpha: 1))
     }
 }
 

@@ -1247,7 +1247,7 @@ enum BlackHoleGlyph {
         case .green: return .systemGreen
         case .blue: return .systemBlue
         case .purple: return .systemPurple
-        case .pink: return .systemPink
+        case .pink: return AppInfo.name == "Canivete" ? .controlAccentColor : .systemPink
         case .none: return nil
         }
     }

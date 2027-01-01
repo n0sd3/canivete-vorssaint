@@ -41,6 +41,14 @@ if NotchPresentationProbe.isRequested(by: CommandLine.arguments) {
 }
 #endif
 
+#if CANIVETE
+// Fork: pink is this app's accent. AppKit reads it from the app's own domain,
+// so it must be there before the application object exists. The values are
+// macOS's own pink accent and highlight.
+UserDefaults.standard.set(6, forKey: "AppleAccentColor")
+UserDefaults.standard.set("1.000000 0.749020 0.823529 Pink", forKey: "AppleHighlightColor")
+#endif
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 delegate.configuredFeatureKeys = configuredFeatureKeys

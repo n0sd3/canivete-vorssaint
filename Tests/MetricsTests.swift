@@ -107,6 +107,7 @@ struct MetricsTests {
             ("repository", { RepositoryFeatureTests.run(suite) }),
             ("fork-monitor", { ForkMonitorTests.run(suite) }),
             ("delux", { DeluxMouseTests.run(suite) }),
+            ("externalKeyboard", { KeyboardAutoInputTests.run(suite) }),
             ("screenshots", {
                 ScreenshotClipboardTests.run(suite)
                 ScreenshotAutoCopyTests.run(suite)

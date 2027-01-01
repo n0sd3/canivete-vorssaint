@@ -13,6 +13,8 @@ Base: [vorssaint/vorssaint-utils](https://github.com/vorssaint/vorssaint-utils),
   DPI, botões, scripts, macros, luz e perfis. A bateria fica junto do ícone
   do app ou em um ícone separado, à sua escolha.
 
+- **Teclado externo** (Ajustes > Teclado externo): troca a entrada ao conectar e volta ao desconectar.
+
 ## Receber atualizações
 No GitHub do projeto original, use *Watch > Custom > Releases* para ser avisado.
 

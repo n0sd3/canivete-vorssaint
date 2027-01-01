@@ -187,6 +187,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         HotkeyManager.shared.syncWithPreferences()
         DictationService.shared.sync()
         DeluxMouseService.shared.sync()
+        ExternalKeyboardService.shared.sync()
+        ScreenshotAutoBackdrop.onMissingPicture = {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    QuickToolHUD.show(icon: "photo.badge.exclamationmark", message: ForkText.pick(
+                        "A imagem do fundo não foi encontrada. Escolha outra nos Ajustes.",
+                        "The backdrop picture was not found. Choose another in Settings."), showsFullMessage: true)
+                }
+            }
+        }
         ForkMonitor.shared.start()
 
         KeepAwakeManager.shared.recoverIfNeeded {

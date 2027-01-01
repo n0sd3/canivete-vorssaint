@@ -597,6 +597,8 @@ struct SettingsView: View {
         case .mouse:
             if router.destination.sectionAnchor == .deluxMouse {
                 DeluxMouseSettings()
+            } else if router.destination.sectionAnchor == .externalKeyboard {
+                ExternalKeyboardSettings()
             } else {
                 MouseSettings()
             }

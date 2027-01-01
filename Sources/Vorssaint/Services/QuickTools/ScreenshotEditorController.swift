@@ -129,6 +129,9 @@ final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
     /// corner sliders), persisted as JSON and applied live on the canvas.
     @Published var backdropStyle: ScreenshotSupport.BackdropStyle {
         didSet {
+            if backdropStyle.kind == .image, let path = backdropStyle.imagePath {
+                _ = ScreenshotAutoBackdrop.keptPicture(at: path)
+            }
             UserDefaults.standard.set(backdropStyle.encoded(),
                                       forKey: DefaultsKey.screenshotBackdropStyle)
             reloadBackdropImageIfNeeded()

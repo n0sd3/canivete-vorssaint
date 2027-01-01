@@ -2419,7 +2419,7 @@ enum FeatureCatalogTests {
         suite.expect(Set(AppFeature.allCases.compactMap(\.settingsDestination.sectionAnchor))
                 == Set(SettingsSectionAnchor.allCases).subtracting([
                     .panelConfiguration, .keyboardBrightnessShortcuts, .monitorAlerts, .screenshotScrolling,
-                    .screenQR, .dictation, .deluxMouse,
+                    .screenQR, .dictation, .deluxMouse, .externalKeyboard,
                 ])
                 && SettingsSectionAnchor.dictation.page == .general
                 && SettingsSectionAnchor.deluxMouse.page == .mouse

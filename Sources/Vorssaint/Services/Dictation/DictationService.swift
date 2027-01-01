@@ -27,6 +27,11 @@ final class DictationService: ObservableObject {
     @Published private(set) var historyError = false
     /// Recording, but no speech has been recognised for a few seconds.
     @Published private(set) var silent = false
+    /// Recent microphone loudness, 0...1, for the panel's bars.
+    @Published private(set) var levels = Array(repeating: 0.0, count: DictationOverlay.bars)
+    @Published private(set) var startedAt: Date?
+    /// Last time a voice or new text was noticed.
+    private var voiceAt = Date()
     private var heardAt = Date()
     private var silenceWatch: Task<Void, Never>?
 
@@ -215,18 +220,59 @@ final class DictationService: ObservableObject {
         guard text != liveText else { return }
         liveText = text
         heardAt = Date()
+        voiceAt = heardAt
         silent = false
+    }
+
+    /// The text can take seconds to appear, so the sound itself also counts as
+    /// being heard.
+    private func meter(_ level: Double, _ bands: [Double], session current: Int) {
+        guard session == current, phase == .recording else { return }
+        levels = zip(levels, bands).map { $0 * 0.5 + $1 * 0.5 }
+        if level > DictationOverlay.voiceLevel {
+            voiceAt = Date()
+            silent = false
+        }
+    }
+
+    /// Root mean square of a buffer, mapped from -55...-10 dB to 0...1.
+    private nonisolated static func loudness(_ buffer: AVAudioPCMBuffer) -> Double {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+        let decibels = 10 * log10(Double(sum) / Double(buffer.frameLength) + 1e-12)
+        return min(max((decibels + 55) / 45, 0), 1)
+    }
+
+    /// How loud each of the panel's bars is: one voice frequency per bar, so
+    /// they move on their own instead of together (Goertzel, -65...-25 dB).
+    private nonisolated static func spectrum(_ buffer: AVAudioPCMBuffer) -> [Double] {
+        let count = Int(buffer.frameLength)
+        guard let samples = buffer.floatChannelData?[0], count > 0 else {
+            return Array(repeating: 0, count: DictationOverlay.bars)
+        }
+        return (0..<DictationOverlay.bars).map { bar in
+            let frequency = 150 * pow(3000.0 / 150, Double(bar) / Double(DictationOverlay.bars - 1))
+            let factor = 2 * cos(2 * .pi * frequency / buffer.format.sampleRate)
+            var last = 0.0, before = 0.0
+            for i in 0..<count { (last, before) = (Double(samples[i]) + factor * last - before, last) }
+            let power = last * last + before * before - factor * last * before
+            let decibels = 10 * log10(power / Double(count * count) + 1e-12)
+            return min(max((decibels + 65) / 40, 0), 1)
+        }
     }
 
     /// Says when nothing is being heard, and gives up after the chosen time.
     private func watchSilence() {
         heardAt = Date()
+        voiceAt = heardAt
+        startedAt = heardAt
         silenceWatch = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, phase == .recording else { return }
-                let quiet = Date().timeIntervalSince(heardAt)
-                silent = quiet >= 5
+                let quiet = Date().timeIntervalSince(voiceAt)
+                silent = Date().timeIntervalSince(voiceAt) >= 8
                 let limit = defaults.integer(forKey: DefaultsKey.dictationSilenceTimeout)
                 if limit > 0, quiet >= Double(limit) {
                     silenceWatch = nil
@@ -256,7 +302,13 @@ final class DictationService: ObservableObject {
             throw DictationTranscription.Failure.noAudioFormat
         }
         // Runs on the audio thread, so it must not belong to the main actor.
-        node.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable buffer, _ in work.append(buffer) }
+        let current = session
+        node.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
+            work.append(buffer)
+            let level = Self.loudness(buffer)
+            let bands = Self.spectrum(buffer)
+            Task { @MainActor in DictationService.shared.meter(level, bands, session: current) }
+        }
         engine.prepare()
         try engine.start()
         self.engine = engine
@@ -346,6 +398,8 @@ final class DictationService: ObservableObject {
     private func reset() {
         phase = .idle
         transcription = nil
+        startedAt = nil
+        levels = Array(repeating: 0, count: DictationOverlay.bars)
         ForkEscapeKey.release("dictation")
         panel?.orderOut(nil)
     }
@@ -457,19 +511,20 @@ final class DictationService: ObservableObject {
 
     private func showPanel() {
         let panel = self.panel ?? {
-            let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 420, height: 96),
+            let panel = NSPanel(contentRect: CGRect(origin: .zero, size: DictationOverlay.size),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.level = .statusBar
             panel.backgroundColor = .clear
             panel.isOpaque = false
-            panel.ignoresMouseEvents = true
+            panel.hasShadow = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-            panel.contentView = NSHostingView(rootView: DictationOverlay(service: self))
+            panel.contentView = FirstClickHostingView(rootView: DictationOverlay(service: self))
             self.panel = panel
             return panel
         }()
         if let screen = NSScreen.main {
-            panel.setFrameOrigin(CGPoint(x: screen.visibleFrame.midX - 210, y: screen.visibleFrame.minY + 60))
+            panel.setFrameOrigin(CGPoint(x: screen.visibleFrame.midX - DictationOverlay.size.width / 2,
+                                         y: screen.visibleFrame.minY + 60 - DictationOverlay.bottomRoom))
         }
         panel.orderFrontRegardless()
     }
@@ -523,24 +578,119 @@ final class DictationService: ObservableObject {
     }
 }
 
+/// The panel never takes focus, so its button has to answer the first click.
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private struct DictationOverlay: View {
+    static let size = CGSize(width: 556, height: 230)
+    static let cardWidth: CGFloat = 476
+    /// Clear room under the card, so its shadow fades out inside the panel.
+    static let bottomRoom: CGFloat = 44
+    static let bars = 9
+    static let voiceLevel = 0.25
+    private static let accent = Color.accentColor
+
+    /// Three and a half lines: the half shows there is more above.
+    private static let textLimit: CGFloat = 83
+
     @ObservedObject var service: DictationService
+    @State private var textHeight: CGFloat = 21
+
+    private var message: String {
+        if service.silent {
+            return ForkText.pick("Não estou detectando fala. Confira o microfone.",
+                                 "No speech detected. Check the microphone.")
+        }
+        if !service.liveText.isEmpty { return service.liveText }
+        switch service.phase {
+        case .recording: return ForkText.pick("Pode falar…", "Go ahead…")
+        case .finishing: return ForkText.pick("Transcrevendo…", "Transcribing…")
+        default: return ForkText.pick("Preparando…", "Preparing…")
+        }
+    }
+
+    private var ready: Bool { service.phase == .recording }
+
+    /// A ring spreads from the dot and fades, every 1.9 s.
+    private var dot: some View {
+        TimelineView(.animation(paused: !ready)) { context in
+            let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.9) / 1.9
+            let spread = 1 - pow(1 - min(cycle / 0.7, 1), 2)
+            Circle().fill(ready ? Self.accent : .gray.opacity(0.45)).frame(width: 10, height: 10)
+                .background(Circle().fill(Self.accent.opacity(ready ? 0.45 * (1 - spread) : 0))
+                    .frame(width: 10 + 18 * spread, height: 10 + 18 * spread))
+        }
+        .frame(width: 28, height: 28)
+    }
+
+    private var waveform: some View {
+        TimelineView(.animation(paused: ready)) { context in
+            HStack(spacing: 4) {
+                ForEach(service.levels.indices, id: \.self) { i in
+                    // While opening, a muted wave travels from the edges in.
+                    let delay = 0.075 * Double(min(i, service.levels.count - 1 - i))
+                    let time = context.date.timeIntervalSinceReferenceDate - delay
+                    let beat = (1 - cos(time * 2 * .pi / 0.9)) / 2
+                    Capsule().fill(ready ? Self.accent : .gray)
+                        .frame(width: 5, height: ready ? 5 + 17 * pow(service.levels[i], 0.7) : 6)
+                        .scaleEffect(y: ready ? 1 : 0.55 + 0.95 * beat)
+                        .opacity(ready ? 1 : 0.25 + 0.45 * beat)
+                }
+            }
+        }
+        .animation(.linear(duration: 0.08), value: service.levels)
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: service.phase == .recording ? "mic.fill" : "ellipsis")
-                .foregroundStyle(service.phase == .recording ? .red : .secondary)
-            Text(service.silent
-                 ? ForkText.pick("Não estou detectando fala. Confira o microfone.", "No speech detected. Check the microphone.")
-                 : service.liveText.isEmpty
-                 ? (service.phase == .recording ? ForkText.pick("Fale. Esc cancela.", "Speak. Esc cancels.") : ForkText.pick("Preparando… Esc cancela.", "Preparing… Esc cancels.")) : service.liveText)
-                .lineLimit(3)
-                .truncationMode(.head)
+        VStack(spacing: 10) {
+            // The newest lines stay in view; older ones fade out at the top.
+            Text(message)
+                .font(.system(size: 17).italic())
+                .foregroundStyle(service.liveText.isEmpty || service.silent ? .secondary : .primary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                .frame(height: min(textHeight, Self.textLimit), alignment: .bottom)
+                .clipped()
+                .mask(LinearGradient(stops: [.init(color: textHeight > Self.textLimit ? .clear : .black, location: 0),
+                                             .init(color: .black, location: 0.3)],
+                                     startPoint: .top, endPoint: .bottom))
+            ZStack {
+                waveform
+                HStack(spacing: 12) {
+                    dot
+                    Spacer()
+                    if let start = service.startedAt {
+                        TimelineView(.periodic(from: start, by: 1)) { context in
+                            let seconds = max(0, Int(context.date.timeIntervalSince(start)))
+                            Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    Button { service.cancel() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(ForkText.pick("Cancelar (Esc)", "Cancel (Esc)"))
+                }
+            }
+            .frame(height: 28)
         }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .frame(width: 420, height: 96, alignment: .bottom)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.22), radius: 12, y: 4)
+        .frame(width: Self.cardWidth)
+        .padding(.bottom, Self.bottomRoom)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .bottom)
     }
 }
 
