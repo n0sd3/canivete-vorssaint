@@ -796,6 +796,9 @@ enum DefaultsKey {
     static let dictationSounds = "dictationSounds"
     static let dictationMute = "dictationMute"
     static let dictationHistory = "dictationHistory"
+    static let dictationFinalPeriod = "dictationFinalPeriod"
+    static let dictationJoinPauses = "dictationJoinPauses"
+    static let dictationSilenceTimeout = "dictationSilenceTimeout"
     static let screenshotWatermarkStyle = "screenshotWatermarkStyle"
     static let screenshotWatermarkPresets = "screenshotWatermarkPresets"
     static let screenshotOpenEditorDirectly = "screenshotOpenEditorDirectly"
@@ -2082,7 +2085,10 @@ enum Defaults {
         DefaultsKey.dictationWords: "",
         DefaultsKey.dictationRemoveFillers: true,
         DefaultsKey.dictationPolish: false,
-        DefaultsKey.dictationTrailingSpace: true,
+        DefaultsKey.dictationTrailingSpace: false,
+        DefaultsKey.dictationFinalPeriod: false,
+        DefaultsKey.dictationJoinPauses: true,
+        DefaultsKey.dictationSilenceTimeout: 30,
         DefaultsKey.dictationSubmit: false,
         DefaultsKey.dictationSounds: true,
         DefaultsKey.dictationMute: false,

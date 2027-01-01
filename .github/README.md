@@ -16,6 +16,7 @@ Criei esta versão para suprir algumas necessidades pessoais que eu tinha. Como 
 
 ### Ditado
 - Dita em qualquer app, segurando um atalho ou tocando para começar e parar.
+- Apertar o atalho duas vezes seguidas cola o último ditado.
 - Transcreve no próprio Mac com o SpeechAnalyzer da Apple (macOS 26 ou mais novo).
 
 ### Monitor

@@ -7,7 +7,7 @@ import Speech
 /// Fork addition: one utterance through Apple's on-device SpeechAnalyzer.
 @available(macOS 26.0, *)
 final class DictationTranscription: @unchecked Sendable {
-    enum Failure: Error { case unsupportedLocale, noAudioFormat }
+    enum Failure: Error { case unsupportedLocale, noAudioFormat, microphoneUnavailable }
 
     private let analyzer: SpeechAnalyzer
     private let format: AVAudioFormat
@@ -39,7 +39,7 @@ final class DictationTranscription: @unchecked Sendable {
         return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
     }
 
-    init(locale: Locale, words: [String],
+    init(locale: Locale, words: [String], joiningPauses: Bool,
          onText: @escaping @Sendable (String) -> Void) async throws {
         let transcriber = try await Self.transcriber(for: locale)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
@@ -59,12 +59,9 @@ final class DictationTranscription: @unchecked Sendable {
             var settled = ""
             for try await result in transcriber.results {
                 let piece = String(result.text.characters)
-                if result.isFinal {
-                    settled += piece
-                    onText(settled)
-                } else {
-                    onText(settled + piece)
-                }
+                let whole = joiningPauses ? DictationText.join(settled, piece) : settled + piece
+                if result.isFinal { settled = whole }
+                onText(whole)
             }
             return settled
         }

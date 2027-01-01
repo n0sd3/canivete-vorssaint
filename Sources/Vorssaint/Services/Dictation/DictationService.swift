@@ -5,6 +5,9 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 import CoreAudio
+import ApplicationServices
+import Darwin
+import os
 import SwiftUI
 #if canImport(FoundationModels)
 import FoundationModels
@@ -20,11 +23,21 @@ final class DictationService: ObservableObject {
     @Published private(set) var phase = Phase.idle
     @Published private(set) var liveText = ""
     @Published private(set) var shortcutRefused = false
+    @Published private(set) var recoveryText = ""
+    @Published private(set) var historyError = false
+    /// Recording, but no speech has been recognised for a few seconds.
+    @Published private(set) var silent = false
+    private var heardAt = Date()
+    private var silenceWatch: Task<Void, Never>?
 
     private let hotkey = QuickToolHotkey(id: 90)
     private var pressedAt = Date.distantPast
+    /// What the double tap pastes again when the history is off.
+    private var lastText = ""
     private var stopWhenReady = false
     private var targetPID: pid_t?
+    private var targetElement: AXUIElement?
+    private var targetWindow: AXUIElement?
     private var engine: AVAudioEngine?
     private var transcription: AnyObject?
     private var mutedDevice: AudioDeviceID?
@@ -88,6 +101,12 @@ final class DictationService: ObservableObject {
     // for as long as the key is down.
     private func pressed() {
         guard hotkey.isRegistered, defaults.bool(forKey: DefaultsKey.dictationEnabled) else { return }
+        // Twice in a row: drop the recording just begun and paste the last text.
+        if phase == .starting || phase == .recording, Date().timeIntervalSince(pressedAt) < 0.4 {
+            pressedAt = .distantPast
+            pasteLast()
+            return
+        }
         switch phase {
         case .idle:
             pressedAt = Date()
@@ -96,6 +115,17 @@ final class DictationService: ObservableObject {
         case .recording: stop()
         case .finishing: break
         }
+    }
+
+    private func pasteLast() {
+        cancel()
+        let last = lastText.isEmpty ? DictationHistory.all().first ?? "" : lastText
+        guard !last.isEmpty else {
+            QuickToolHUD.show(icon: "doc.on.clipboard", message: ForkText.pick(
+                "Nenhum ditado anterior para colar.", "No earlier dictation to paste."), showsFullMessage: true)
+            return
+        }
+        deliver(last, again: true)
     }
 
     fileprivate func released() {
@@ -112,6 +142,13 @@ final class DictationService: ObservableObject {
         stopWhenReady = false
         liveText = ""
         targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        targetElement = nil
+        targetWindow = nil
+        if let pid = targetPID {
+            let app = AXUIElementCreateApplication(pid)
+            targetElement = Self.focused(app, kAXFocusedUIElementAttribute as CFString)
+            targetWindow = Self.focused(app, kAXFocusedWindowAttribute as CFString)
+        }
         showPanel()
         ForkEscapeKey.hold("dictation") { [weak self] in MainActor.assumeIsolated { self?.cancel() } }
         Task {
@@ -126,26 +163,76 @@ final class DictationService: ObservableObject {
                 let locale = Locale(identifier: defaults.string(forKey: DefaultsKey.dictationLocale) ?? "pt_BR")
                 let installed = await DictationTranscription.isInstalled(locale)
                 guard session == current else { return }
+                if stopWhenReady { cancel(); return }
+                guard !AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio,
+                                                        position: .unspecified).devices.isEmpty else {
+                    return fail("Nenhum microfone conectado.", "No microphone connected.")
+                }
                 guard installed else {
                     return fail("Baixe o modelo do idioma nos Ajustes.", "Download the language model in Settings.")
                 }
                 let rules = defaults.string(forKey: DefaultsKey.dictationWords) ?? ""
                 let words = DictationText.replacements(from: rules).map(\.written)
-                let work = try await DictationTranscription(locale: locale, words: words) { text in
+                let work = try await DictationTranscription(
+                    locale: locale, words: words,
+                    joiningPauses: defaults.bool(forKey: DefaultsKey.dictationJoinPauses)
+                ) { text in
                     Task { @MainActor in
-                        if DictationService.shared.session == current { DictationService.shared.liveText = text }
+                        if DictationService.shared.session == current,
+                           DictationService.shared.phase == .recording { DictationService.shared.heard(text) }
                     }
                 }
                 created = work
                 guard session == current, phase == .starting else { return await work.cancel() }
+                if stopWhenReady {
+                    await work.cancel()
+                    guard session == current, phase == .starting else { return }
+                    cancel()
+                    return
+                }
                 try startAudio(feeding: work)
                 transcription = work
                 phase = .recording
+                watchSilence()
                 if stopWhenReady { stop() }
             } catch {
                 await created?.cancel()
                 guard session == current else { return }
-                fail("Não foi possível iniciar o ditado.", "Dictation could not start.")
+                if let failure = error as? DictationTranscription.Failure {
+                    switch failure {
+                    case .noAudioFormat: fail("Formato de áudio indisponível.", "Audio format unavailable.")
+                    case .microphoneUnavailable: fail("Microfone indisponível. Confira os Ajustes.", "Microphone unavailable. Check Settings.")
+                    case .unsupportedLocale: fail("Idioma não disponível para ditado.", "Language unavailable for dictation.")
+                    }
+                } else {
+                    fail("Não foi possível iniciar o microfone ou o ditado.", "Could not start the microphone or dictation.")
+                }
+            }
+        }
+    }
+
+    private func heard(_ text: String) {
+        guard text != liveText else { return }
+        liveText = text
+        heardAt = Date()
+        silent = false
+    }
+
+    /// Says when nothing is being heard, and gives up after the chosen time.
+    private func watchSilence() {
+        heardAt = Date()
+        silenceWatch = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, phase == .recording else { return }
+                let quiet = Date().timeIntervalSince(heardAt)
+                silent = quiet >= 5
+                let limit = defaults.integer(forKey: DefaultsKey.dictationSilenceTimeout)
+                if limit > 0, quiet >= Double(limit) {
+                    silenceWatch = nil
+                    stop()
+                    return
+                }
             }
         }
     }
@@ -158,7 +245,7 @@ final class DictationService: ObservableObject {
             guard var id = Self.audioDevice(uid: uid), let unit = node.audioUnit,
                   AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                        &id, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
-                throw DictationTranscription.Failure.noAudioFormat
+                throw DictationTranscription.Failure.microphoneUnavailable
             }
         }
         let format = node.outputFormat(forBus: 0)
@@ -180,7 +267,10 @@ final class DictationService: ObservableObject {
         ) { _ in
             MainActor.assumeIsolated {
                 let service = DictationService.shared
-                if service.engine?.isRunning == false { service.stop() }
+                guard service.engine?.isRunning == false else { return }
+                service.stop()
+                QuickToolHUD.show(icon: "mic.slash", message: ForkText.pick(
+                    "O microfone foi desconectado.", "The microphone was disconnected."), showsFullMessage: true)
             }
         }
         playSound("Tink")
@@ -188,12 +278,19 @@ final class DictationService: ObservableObject {
     }
 
     private func stopAudio() {
+        silenceWatch?.cancel()
+        silenceWatch = nil
+        silent = false
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
         engineObserver = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
-        if let mutedDevice { Self.setMute(false, on: mutedDevice) }
+        if let mutedDevice {
+            if let muted = Self.isMuted(mutedDevice) {
+                if muted && !Self.setMute(false, on: mutedDevice) { muteWarning() }
+            } else { muteWarning() }
+        }
         mutedDevice = nil
     }
 
@@ -213,12 +310,25 @@ final class DictationService: ObservableObject {
                 if !text.isEmpty, defaults.bool(forKey: DefaultsKey.dictationPolish) {
                     text = await Self.polish(text)
                 }
+                if !defaults.bool(forKey: DefaultsKey.dictationFinalPeriod) {
+                    text = DictationText.droppingFinalPeriod(text)
+                }
                 guard session == current, phase == .finishing else { return }
                 reset()
-                if !text.isEmpty { deliver(text) }
+                if text.isEmpty {
+                    QuickToolHUD.show(icon: "waveform.slash", message: ForkText.pick(
+                        "Nenhuma fala detectada.", "No speech detected."), showsFullMessage: true)
+                } else {
+                    deliver(text)
+                }
             } catch {
                 guard session == current else { return }
-                fail("A transcrição falhou.", "Transcription failed.")
+                let partial = DictationText.clean(liveText, rules: defaults.string(forKey: DefaultsKey.dictationWords) ?? "",
+                                                   removingFillers: defaults.bool(forKey: DefaultsKey.dictationRemoveFillers))
+                await work.cancel()
+                guard session == current else { return }
+                if !partial.isEmpty { recover(partial) }
+                fail("A transcrição falhou. Confira o texto recuperável nos Ajustes de Ditado.", "Transcription failed. Check recoverable text in Dictation Settings.")
             }
         }
     }
@@ -241,50 +351,86 @@ final class DictationService: ObservableObject {
     }
 
     private func fail(_ portuguese: String, _ english: String) {
+        session += 1
         stopAudio()
         reset()
         QuickToolHUD.show(icon: "mic.slash", message: ForkText.pick(portuguese, english), showsFullMessage: true)
     }
 
-    private func deliver(_ text: String) {
-        DictationHistory.add(text)
+    /// `again` repeats an earlier text: not stored twice, and never sent.
+    private func deliver(_ text: String, again: Bool = false) {
+        lastText = text
+        historyError = !again && !DictationHistory.add(text)
+        if historyError {
+            recover(text)
+            QuickToolHUD.show(icon: "exclamationmark.triangle", message: ForkText.pick("Não foi possível salvar o histórico. Texto disponível nos Ajustes de Ditado.", "Could not save history. Text is available in Dictation Settings."), showsFullMessage: true)
+        }
         let final = defaults.bool(forKey: DefaultsKey.dictationTrailingSpace) ? text + " " : text
         // Never type into a password field, or into an app other than the
         // one that was in front when the person started talking. Checked again
         // at each key, because the paste waits for held modifiers first.
         let target = targetPID
-        let samePlace = {
-            target != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == target
-                && !IsSecureEventInputEnabled()
+        let element = targetElement
+        let window = targetWindow
+        let samePlace: (_ forReturn: Bool) -> Bool = { forReturn in
+            let trusted = AXIsProcessTrusted(), secure = IsSecureEventInputEnabled()
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            var windowMatches: Bool?, elementMatches: Bool?
+            if let target {
+                let app = AXUIElementCreateApplication(target)
+                if let window, let now = Self.focused(app, kAXFocusedWindowAttribute as CFString) {
+                    windowMatches = CFEqual(window, now)
+                }
+                if let element, let now = Self.focused(app, kAXFocusedUIElementAttribute as CFString) {
+                    elementMatches = CFEqual(element, now)
+                }
+            }
+            let ok = trusted && !secure && target != nil && front == target
+                && (forReturn ? DictationSafety.mayPressReturn(windowMatches: windowMatches, elementMatches: elementMatches)
+                              : DictationSafety.mayPaste(windowMatches: windowMatches))
+            if !ok {
+                Logger(subsystem: Bundle.main.bundleIdentifier ?? "canivete", category: "dictation").log(
+                    "held \(forReturn ? "return" : "paste", privacy: .public): trusted \(trusted) secure \(secure) sameApp \(front == target) window \(String(describing: windowMatches), privacy: .public) element \(String(describing: elementMatches), privacy: .public)")
+            }
+            return ok
         }
-        guard samePlace(), AXIsProcessTrusted() else { return copy(final) }
-        let submit = defaults.bool(forKey: DefaultsKey.dictationSubmit)
+        guard samePlace(false) else { recover(final); return }
+        let submit = !again && defaults.bool(forKey: DefaultsKey.dictationSubmit)
         let sent = TransientPaste.shared.paste(final, prepareShortcut: { [weak self] in
-            if samePlace() { return true }
-            // The new copy also keeps the previous clipboard from replacing it.
-            MainActor.assumeIsolated { self?.copy(final) }
+            if samePlace(false) { return true }
+            MainActor.assumeIsolated { self?.recover(final) }
             return false
         }, didPostShortcut: {
             guard submit else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                guard samePlace() else { return }
+                guard samePlace(true) else { return }
                 for down in [true, false] {
                     let key = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: down)
                     key?.flags = []
                     key?.post(tap: .cghidEventTap)
                 }
             }
-        }, didFail: { [weak self] in MainActor.assumeIsolated { self?.copy(final) } })
-        if !sent { copy(final) }
+        }, didFail: { [weak self] in MainActor.assumeIsolated { self?.recover(final) } })
+        if !sent { recover(final) }
     }
 
-    private func copy(_ text: String) {
-        GeneralPasteboardAccess.shared.async {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        }
-        QuickToolHUD.show(icon: "doc.on.clipboard",
-                          message: ForkText.pick("Ditado copiado. Cole onde quiser.", "Dictation copied. Paste it anywhere."))
+    private func recover(_ text: String) {
+        recoveryText = text
+        QuickToolHUD.show(icon: "doc.on.clipboard", message: ForkText.pick(
+            "Ditado preservado nos Ajustes de Ditado. Copie quando quiser.",
+            "Dictation preserved in Dictation Settings. Copy it when ready."), showsFullMessage: true)
+    }
+
+    private static func focused(_ app: AXUIElement, _ attribute: CFString) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, attribute, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private func muteWarning() {
+        QuickToolHUD.show(icon: "speaker.slash", message: ForkText.pick(
+            "Não foi possível verificar ou restaurar o som.", "Could not check or restore sound."), showsFullMessage: true)
     }
 
     /// Optional clean-up by the on-device model; any trouble keeps the original.
@@ -336,7 +482,9 @@ final class DictationService: ObservableObject {
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
                                          &size, &device) == noErr,
-              !Self.isMuted(device), Self.setMute(true, on: device) else { return }
+              let muted = Self.isMuted(device) else { muteWarning(); return }
+        guard !muted else { return }
+        guard Self.setMute(true, on: device) else { muteWarning(); return }
         mutedDevice = device
     }
 
@@ -345,11 +493,12 @@ final class DictationService: ObservableObject {
                                    mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func isMuted(_ device: AudioDeviceID) -> Bool {
+    private static func isMuted(_ device: AudioDeviceID) -> Bool? {
         var address = muteAddress
         var value = UInt32(0)
         var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr && value != 0
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value != 0
     }
 
     @discardableResult
@@ -381,8 +530,10 @@ private struct DictationOverlay: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: service.phase == .recording ? "mic.fill" : "ellipsis")
                 .foregroundStyle(service.phase == .recording ? .red : .secondary)
-            Text(service.liveText.isEmpty
-                 ? ForkText.pick("Fale. Esc cancela.", "Speak. Esc cancels.") : service.liveText)
+            Text(service.silent
+                 ? ForkText.pick("Não estou detectando fala. Confira o microfone.", "No speech detected. Check the microphone.")
+                 : service.liveText.isEmpty
+                 ? (service.phase == .recording ? ForkText.pick("Fale. Esc cancela.", "Speak. Esc cancels.") : ForkText.pick("Preparando… Esc cancela.", "Preparing… Esc cancels.")) : service.liveText)
                 .lineLimit(3)
                 .truncationMode(.head)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -407,13 +558,23 @@ enum DictationHistory {
             .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
 
-    static func add(_ text: String) {
-        guard UserDefaults.standard.bool(forKey: DefaultsKey.dictationHistory),
-              let url, let data = try? JSONEncoder().encode(Array(([text] + all()).prefix(50))) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    @discardableResult
+    static func add(_ text: String) -> Bool {
+        guard UserDefaults.standard.bool(forKey: DefaultsKey.dictationHistory) else { return true }
+        guard let url else { return false }
+        do {
+            let data = try JSONEncoder().encode(Array(([text] + all()).prefix(50)))
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let temp = url.deletingLastPathComponent().appendingPathComponent(".dictation-" + UUID().uuidString)
+            let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            guard fd >= 0 else { return false }
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(temp.path, url.path) == 0 else { return false }
+            return true
+        } catch { return false }
     }
 
     static func clear() { url.map { try? FileManager.default.removeItem(at: $0) } }

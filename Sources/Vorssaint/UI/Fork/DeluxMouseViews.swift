@@ -229,6 +229,7 @@ struct DeluxMouseView: View {
     @State private var newName = ""
     @State private var confirmingReset = false
     @State private var scriptText: [Int: (label: String, command: String)] = [:]
+    @FocusState private var typingSlot: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -249,12 +250,47 @@ struct DeluxMouseView: View {
                 }
             }
         }
-        .onDisappear { recorder.stop() }
+        // Nothing typed or recorded depends on a button: leaving keeps it.
+        .onDisappear { keepEverything() }
         .onChange(of: settingsWindow.isVisible) { _, visible in
-            if !visible { recorder.stop() }
+            if !visible { keepEverything() }
         }
-        .onChange(of: tab) { _, _ in recorder.stop() }
+        .onChange(of: tab) { _, _ in keepEverything() }
+        .onChange(of: typingSlot) { _, _ in commitScripts() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            keepEverything()
+        }
         .onChange(of: service.store.active) { _, _ in recorder.stop(); scriptText = [:] }
+    }
+
+    private func keepEverything() {
+        if case .macro(let slot) = recorder.target, !recorder.steps.isEmpty {
+            saveMacro(slot)
+        } else {
+            recorder.stop()
+        }
+        commitScripts()
+    }
+
+    private func saveMacro(_ slot: Int) {
+        let steps = recorder.finish()
+        guard !steps.isEmpty else { return }
+        var p = service.profile
+        let old = p.macros.first { $0.slot == slot }
+        p.macros.removeAll { $0.slot == slot }
+        p.macros.append(.init(slot: slot, name: "Macro", steps: steps, mode: old?.mode ?? .times(1)))
+        p.buttons[slot] = .macro
+        service.update(p)
+    }
+
+    private func commitScripts() {
+        for (slot, typed) in scriptText
+        where !typed.command.trimmingCharacters(in: .whitespaces).isEmpty {
+            let saved = service.profile.scripts.first { $0.slot == slot }
+            if saved?.label != typed.label || saved?.command != typed.command {
+                service.bind(slot: slot, label: typed.label, command: typed.command)
+            }
+        }
     }
 
     /// A binding that stores the edit and sends it shortly after.
@@ -274,7 +310,7 @@ struct DeluxMouseView: View {
                  : (status.wired ? T("Cabo", "Cable") : T("Receptor", "Receiver")) + " — " + T("bateria ", "battery ") + service.batteryText)
             if service.sending { ProgressView().controlSize(.small) }
             Spacer()
-            Picker(T("Perfil", "Profile"), selection: Binding(get: { service.store.active }, set: { service.select($0) })) {
+            Picker(T("Perfil", "Profile"), selection: Binding(get: { service.store.active }, set: { keepEverything(); service.select($0) })) {
                 ForEach(service.store.profiles, id: \.name) { Text($0.name).tag($0.name) }
             }
             .frame(width: 220)
@@ -282,7 +318,7 @@ struct DeluxMouseView: View {
         }
         HStack {
             TextField(T("Nome de um novo perfil", "New profile name"), text: $newName).frame(width: 220)
-            Button(T("Criar cópia", "Duplicate")) { service.createProfile(newName); newName = "" }.disabled(newName.isEmpty)
+            Button(T("Criar cópia", "Duplicate")) { keepEverything(); service.createProfile(newName); newName = "" }.disabled(newName.isEmpty)
             Spacer()
         }
         if let message = service.message { Text(message).font(.caption).foregroundStyle(.orange) }
@@ -385,6 +421,8 @@ struct DeluxMouseView: View {
                 scriptFields(slot)
             }
         }
+        Text(T("O que você digitar é salvo ao sair do campo.", "What you type is saved when you leave the field."))
+            .font(.caption)
         recentRuns
     }
 
@@ -394,14 +432,17 @@ struct DeluxMouseView: View {
                             set: { scriptText[slot] = $0 })
         return DeluxBlock(slotName(slot)) {
             TextField(T("Nome", "Name"), text: typed.label)
+                .focused($typingSlot, equals: slot)
             TextField(T("Comando (ex.: open -a Calculator)", "Command (e.g. open -a Calculator)"), text: typed.command)
+                .focused($typingSlot, equals: slot)
+                .onSubmit { commitScripts() }
             HStack {
                 Button(saved == nil ? T("Atribuir", "Assign") : T("Salvar", "Save")) {
                     service.bind(slot: slot, label: typed.wrappedValue.label, command: typed.wrappedValue.command)
                 }
                 .disabled(typed.wrappedValue.command.isEmpty)
                 if saved != nil {
-                    Button(T("Remover", "Remove")) { service.unbind(slot: slot); scriptText[slot] = nil }
+                    Button(T("Remover", "Remove")) { scriptText[slot] = nil; service.unbind(slot: slot) }
                 }
             }
         }
@@ -437,16 +478,7 @@ struct DeluxMouseView: View {
             Text(recorder.steps.isEmpty ? T("Pressione as teclas da macro", "Press the macro's keys")
                  : recorder.steps.map { ($0.down ? "↓" : "↑") + codeName($0.code) }.joined(separator: "  "))
             HStack {
-                Button(T("Parar e salvar", "Stop and save")) {
-                    let steps = recorder.finish()
-                    guard !steps.isEmpty else { return }
-                    var p = service.profile
-                    let old = p.macros.first { $0.slot == slot }
-                    p.macros.removeAll { $0.slot == slot }
-                    p.macros.append(.init(slot: slot, name: "Macro", steps: steps, mode: old?.mode ?? .times(1)))
-                    p.buttons[slot] = .macro
-                    service.update(p)
-                }
+                Button(T("Parar e salvar", "Stop and save")) { saveMacro(slot) }
                 Button(T("Cancelar", "Cancel")) { recorder.stop() }
             }
         } else if let index = service.profile.macros.firstIndex(where: { $0.slot == slot }) {

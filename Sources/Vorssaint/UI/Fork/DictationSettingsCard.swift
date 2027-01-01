@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import ApplicationServices
 import AVFoundation
 import Speech
 import SwiftUI
@@ -22,7 +23,10 @@ private struct DictationSettingsContent: View {
     @AppStorage(DefaultsKey.dictationWords) private var words = ""
     @AppStorage(DefaultsKey.dictationRemoveFillers) private var removeFillers = true
     @AppStorage(DefaultsKey.dictationPolish) private var polish = false
-    @AppStorage(DefaultsKey.dictationTrailingSpace) private var trailingSpace = true
+    @AppStorage(DefaultsKey.dictationTrailingSpace) private var trailingSpace = false
+    @AppStorage(DefaultsKey.dictationFinalPeriod) private var finalPeriod = false
+    @AppStorage(DefaultsKey.dictationJoinPauses) private var joinPauses = true
+    @AppStorage(DefaultsKey.dictationSilenceTimeout) private var silenceTimeout = 30
     @AppStorage(DefaultsKey.dictationSubmit) private var submit = false
     @AppStorage(DefaultsKey.dictationSounds) private var sounds = true
     @AppStorage(DefaultsKey.dictationMute) private var mute = false
@@ -40,6 +44,9 @@ private struct DictationSettingsContent: View {
                 .onChange(of: enabled) { _, _ in service.sync() }
             Text(ForkText.pick("Segure o atalho e fale, ou toque uma vez para começar e outra para terminar. A voz é transcrita no próprio Mac.",
                                "Hold the shortcut and speak, or tap once to start and again to finish. Speech is transcribed on this Mac."))
+                .font(.caption).foregroundStyle(.secondary)
+            Text(ForkText.pick("Aperte o atalho duas vezes seguidas para colar o último ditado.",
+                               "Press the shortcut twice in a row to paste the last dictation."))
                 .font(.caption).foregroundStyle(.secondary)
             if enabled { options }
         }
@@ -59,6 +66,28 @@ private struct DictationSettingsContent: View {
     }
 
     @ViewBuilder private var options: some View {
+        if !service.recoveryText.isEmpty {
+            Text(ForkText.pick("Texto recuperável", "Recoverable text")).font(.headline)
+            Text(service.recoveryText).textSelection(.enabled)
+            Button(ForkText.pick("Copiar texto recuperável", "Copy recoverable text")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(service.recoveryText, forType: .string)
+            }
+        }
+        if service.historyError {
+            Text(ForkText.pick("Não foi possível salvar o histórico.", "Could not save history."))
+                .foregroundStyle(.red)
+        }
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .denied || AVCaptureDevice.authorizationStatus(for: .audio) == .restricted {
+            Button(ForkText.pick("Abrir ajustes do microfone", "Open Microphone Settings")) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(url) }
+            }
+        }
+        if !AXIsProcessTrusted() {
+            Button(ForkText.pick("Abrir ajustes de Acessibilidade", "Open Accessibility Settings")) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
+            }
+        }
         HStack {
             Text(ForkText.pick("Atalho", "Shortcut"))
             Spacer()
@@ -100,6 +129,12 @@ private struct DictationSettingsContent: View {
         Toggle(ForkText.pick("Remover hesitações (hum, hã)", "Remove filler sounds"), isOn: $removeFillers)
         Toggle(ForkText.pick("Revisar pontuação com Apple Intelligence", "Fix punctuation with Apple Intelligence"), isOn: $polish)
         Toggle(ForkText.pick("Espaço depois do texto", "Add a trailing space"), isOn: $trailingSpace)
+        Toggle(ForkText.pick("Ponto final no fim do texto", "End the text with a full stop"), isOn: $finalPeriod)
+        Toggle(ForkText.pick("Não encerrar a frase nas pausas", "Do not end sentences at pauses"), isOn: $joinPauses)
+        Picker(ForkText.pick("Encerrar após silêncio de", "Stop after silence of"), selection: $silenceTimeout) {
+            ForEach([10, 30, 60, 120], id: \.self) { Text("\($0) s").tag($0) }
+            Text(ForkText.pick("Nunca", "Never")).tag(0)
+        }
         Toggle(ForkText.pick("Pressionar Return depois de colar", "Press Return after pasting"), isOn: $submit)
         Toggle(ForkText.pick("Sons de início e fim", "Start and stop sounds"), isOn: $sounds)
         Toggle(ForkText.pick("Silenciar o Mac enquanto grava", "Mute the Mac while recording"), isOn: $mute)
