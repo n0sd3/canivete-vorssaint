@@ -27,6 +27,11 @@ final class DictationService: ObservableObject {
     @Published private(set) var historyError = false
     /// Recording, but no speech has been recognised for a few seconds.
     @Published private(set) var silent = false
+    /// The speech warning belongs to the start only: once something was heard,
+    /// pauses are just pauses.
+    private var spoke = false
+    /// False while the input delivers nothing but digital zeros.
+    @Published private(set) var hasSignal = false
     /// Recent microphone loudness, 0...1, for the panel's bars.
     @Published private(set) var levels = Array(repeating: 0.0, count: DictationOverlay.bars)
     @Published private(set) var startedAt: Date?
@@ -141,7 +146,14 @@ final class DictationService: ObservableObject {
 
     @available(macOS 26.0, *)
     private func start() {
+        // Before anything shows: with no microphone there is nothing to start.
+        guard !AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio,
+                                                position: .unspecified).devices.isEmpty else {
+            return fail("Nenhum microfone detectado.", "No microphone detected.")
+        }
         phase = .starting
+        spoke = false
+        hasSignal = false
         session += 1
         let current = session
         stopWhenReady = false
@@ -169,10 +181,6 @@ final class DictationService: ObservableObject {
                 let installed = await DictationTranscription.isInstalled(locale)
                 guard session == current else { return }
                 if stopWhenReady { cancel(); return }
-                guard !AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio,
-                                                        position: .unspecified).devices.isEmpty else {
-                    return fail("Nenhum microfone conectado.", "No microphone connected.")
-                }
                 guard installed else {
                     return fail("Baixe o modelo do idioma nos Ajustes.", "Download the language model in Settings.")
                 }
@@ -221,16 +229,19 @@ final class DictationService: ObservableObject {
         liveText = text
         heardAt = Date()
         voiceAt = heardAt
+        spoke = true
         silent = false
     }
 
     /// The text can take seconds to appear, so the sound itself also counts as
     /// being heard.
-    private func meter(_ level: Double, _ bands: [Double], session current: Int) {
+    private func meter(_ level: Double, _ bands: [Double], alive: Bool, session current: Int) {
         guard session == current, phase == .recording else { return }
+        if alive { hasSignal = true }
         levels = zip(levels, bands).map { $0 * 0.5 + $1 * 0.5 }
         if level > DictationOverlay.voiceLevel {
             voiceAt = Date()
+            spoke = true
             silent = false
         }
     }
@@ -272,7 +283,8 @@ final class DictationService: ObservableObject {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, phase == .recording else { return }
                 let quiet = Date().timeIntervalSince(voiceAt)
-                silent = Date().timeIntervalSince(voiceAt) >= 8
+                // A dead input shows at once; a quiet start gets longer.
+                silent = !spoke && quiet >= (hasSignal ? 8 : 2)
                 let limit = defaults.integer(forKey: DefaultsKey.dictationSilenceTimeout)
                 if limit > 0, quiet >= Double(limit) {
                     silenceWatch = nil
@@ -307,7 +319,10 @@ final class DictationService: ObservableObject {
             work.append(buffer)
             let level = Self.loudness(buffer)
             let bands = Self.spectrum(buffer)
-            Task { @MainActor in DictationService.shared.meter(level, bands, session: current) }
+            let alive = buffer.floatChannelData.map { channels in
+                (0..<Int(buffer.frameLength)).contains { channels[0][$0] != 0 }
+            } ?? true
+            Task { @MainActor in DictationService.shared.meter(level, bands, alive: alive, session: current) }
         }
         engine.prepare()
         try engine.start()
@@ -600,6 +615,9 @@ private struct DictationOverlay: View {
 
     private var message: String {
         if service.silent {
+            if !service.hasSignal {
+                return ForkText.pick("Nenhum microfone detectado.", "No microphone detected.")
+            }
             return ForkText.pick("Não estou detectando fala. Confira o microfone.",
                                  "No speech detected. Check the microphone.")
         }
@@ -648,7 +666,7 @@ private struct DictationOverlay: View {
             // The newest lines stay in view; older ones fade out at the top.
             Text(message)
                 .font(.system(size: 17).italic())
-                .foregroundStyle(service.liveText.isEmpty || service.silent ? .secondary : .primary)
+                .foregroundStyle(service.liveText.isEmpty ? .secondary : .primary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
